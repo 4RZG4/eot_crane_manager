@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EOT Crane Simulator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #111827; color: #f3f4f6; }
+        .custom-scroll::-webkit-scrollbar { width: 6px; }
+        .custom-scroll::-webkit-scrollbar-track { background: #1f2937; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 3px; }
+        .input-group label { display: block; font-size: 0.75rem; color: #9ca3af; margin-bottom: 0.25rem; }
+        .input-group input { width: 100%; background: #374151; border: 1px solid #4b5563; border-radius: 0.25rem; padding: 0.25rem 0.5rem; color: white; font-size: 0.875rem; }
+        .input-group input:focus { outline: none; border-color: #3b82f6; }
+        
+        /* Loading Overlay */
+        #loading { display: none; position: absolute; inset: 0; background: rgba(17, 24, 39, 0.8); z-index: 50; justify-content: center; align-items: center; flex-direction: column; }
+        .spinner { border: 4px solid rgba(255,255,255,0.1); border-left-color: #3b82f6; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="flex h-screen w-screen font-sans">
+
+    <!-- Configuration Sidebar -->
+    <div class="w-1/3 max-w-sm bg-gray-900 border-r border-gray-700 flex flex-col h-full z-10 shadow-xl">
+        <div class="p-4 border-b border-gray-700 bg-gray-800 flex justify-between items-center">
+            <h1 class="text-xl font-bold text-blue-400">EOT Crane Config</h1>
+            <button onclick="calculatePath()" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded text-sm font-semibold transition">Generate Path</button>
+        </div>
+        
+        <div class="flex-grow overflow-y-auto custom-scroll p-4 space-y-6">
+            
+            <!-- Room & Object Section -->
+            <div class="space-y-3">
+                <h2 class="text-sm font-semibold text-gray-400 uppercase tracking-wider border-b border-gray-700 pb-1">Environment</h2>
+                <div class="grid grid-cols-3 gap-2">
+                    <div class="input-group"><label>Room X (m)</label><input type="number" id="room-x" value="20" onchange="updateState()"></div>
+                    <div class="input-group"><label>Room Y (m)</label><input type="number" id="room-y" value="15" onchange="updateState()"></div>
+                    <div class="input-group"><label>Room Z (m)</label><input type="number" id="room-z" value="10" onchange="updateState()"></div>
+                </div>
+            </div>
+
+            <div class="space-y-3">
+                <h2 class="text-sm font-semibold text-gray-400 uppercase tracking-wider border-b border-gray-700 pb-1">Payload Setup</h2>
+                <div class="grid grid-cols-3 gap-2">
+                    <div class="input-group"><label>Obj Width (X)</label><input type="number" id="obj-w" value="2" onchange="updateState()"></div>
+                    <div class="input-group"><label>Obj Length (Y)</label><input type="number" id="obj-l" value="2" onchange="updateState()"></div>
+                    <div class="input-group"><label>Obj Height (Z)</label><input type="number" id="obj-h" value="2" onchange="updateState()"></div>
+                </div>
+                <div class="bg-gray-800 p-2 rounded border border-gray-700 space-y-2">
+                    <div class="text-xs font-semibold text-green-400">Start Location (Center)</div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <div class="input-group"><label>X</label><input type="number" id="start-x" value="2" onchange="updateState()"></div>
+                        <div class="input-group"><label>Y</label><input type="number" id="start-y" value="2" onchange="updateState()"></div>
+                        <div class="input-group"><label>Z</label><input type="number" id="start-z" value="1" onchange="updateState()"></div>
+                    </div>
+                </div>
+                <div class="bg-gray-800 p-2 rounded border border-gray-700 space-y-2">
+                    <div class="text-xs font-semibold text-blue-400">Destination Location</div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <div class="input-group"><label>X</label><input type="number" id="end-x" value="18" onchange="updateState()"></div>
+                        <div class="input-group"><label>Y</label><input type="number" id="end-y" value="12" onchange="updateState()"></div>
+                        <div class="input-group"><label>Z</label><input type="number" id="end-z" value="1" onchange="updateState()"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Constraints Section -->
+            <div class="space-y-3">
+                <div class="flex justify-between items-center border-b border-gray-700 pb-1">
+                    <h2 class="text-sm font-semibold text-red-400 uppercase tracking-wider">No-Go Zones</h2>
+                    <button onclick="addNoGo()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">+ Add</button>
+                </div>
+                <div id="nogo-container" class="space-y-3"></div>
+            </div>
+
+            <div class="space-y-3">
+                <div class="flex justify-between items-center border-b border-gray-700 pb-1">
+                    <h2 class="text-sm font-semibold text-yellow-400 uppercase tracking-wider">Preferred Zones</h2>
+                    <button onclick="addPref()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">+ Add</button>
+                </div>
+                <div id="pref-container" class="space-y-3"></div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- Main View & Output -->
+    <div class="flex-grow flex flex-col relative bg-gray-800">
+        
+        <!-- Loading Overlay -->
+        <div id="loading" class="flex">
+            <div class="spinner mb-4"></div>
+            <div class="text-blue-400 font-semibold tracking-widest">CALCULATING ROUTE...</div>
+        </div>
+
+        <!-- 3D Canvas -->
+        <div id="canvas-container" class="flex-grow relative cursor-move"></div>
+        
+        <!-- Overlay Controls -->
+        <div class="absolute top-4 right-4 flex gap-2">
+            <button id="btn-animate" onclick="toggleAnimation()" class="hidden bg-green-600 hover:bg-green-500 text-white px-4 py-2 rounded shadow-lg text-sm font-bold flex items-center gap-2">
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z"/></svg>
+                Play Crane Animation
+            </button>
+        </div>
+
+        <!-- Instructions Panel -->
+        <div class="h-64 bg-gray-900 border-t border-gray-700 p-4 flex flex-col">
+            <h2 class="text-sm font-semibold text-gray-300 uppercase tracking-wider border-b border-gray-700 pb-2 mb-2 flex justify-between">
+                <span>Crane Operational Instructions</span>
+                <span id="path-stats" class="text-blue-400 text-xs font-normal"></span>
+            </h2>
+            <div id="instructions-container" class="flex-grow overflow-y-auto custom-scroll text-sm space-y-1 font-mono text-gray-300">
+                <div class="text-gray-500 italic mt-2">Waiting for path generation... Ensure configurations are set and click 'Generate Path'.</div>
+            </div>
+        </div>
+    </div>
+
+<script>
+    /** --- STATE MANAGEMENT --- **/
+    let state = {
+        room: { x: 20, y: 15, z: 10 },
+        obj: { w: 2, l: 2, h: 2 },
+        start: { x: 2, y: 2, z: 1 },
+        end: { x: 18, y: 12, z: 1 },
+        noGos: [
+            { id: '1', x: 10, y: 7.5, z: 2.5, w: 2, l: 15, h: 5 } // A wall in the middle
+        ],
+        prefs: [
+            { id: '1', x: 10, y: 7.5, z: 7.5, w: 6, l: 15, h: 5, weight: 0.2 } // Safe corridor over the wall
+        ],
+        path: [],
+        animating: false,
+        animTime: 0,
+        pathLength: 0
+    };
+
+    /** --- THREE.JS SETUP --- **/
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#1f2937');
+    
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+
+    // Lights
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(50, 100, 50);
+    scene.add(dirLight);
+
+    // Dynamic Meshes Groups
+    let environmentGroup = new THREE.Group();
+    scene.add(environmentGroup);
+    let craneGroup = new THREE.Group();
+    scene.add(craneGroup);
+
+    // Crane Parts
+    let bridgeMesh, trolleyMesh, hoistMesh, payloadMesh;
+
+    // Coordinate Helper (User Z is Up -> Three Y is Up)
+    function toVec3(x, y, z) { return new THREE.Vector3(x, z, y); }
+
+    function init3D() {
+        camera.position.set(state.room.x * 1.2, state.room.z * 1.5, state.room.y * 1.5);
+        controls.target = toVec3(state.room.x / 2, state.room.y / 2, state.room.z / 3);
+        controls.update();
+        buildScene();
+        animate3D();
+    }
+
+    function buildScene() {
+        // Clear previous
+        while(environmentGroup.children.length > 0){ 
+            environmentGroup.remove(environmentGroup.children[0]); 
+        }
+
+        // Room Floor & Grid
+        const grid = new THREE.GridHelper(Math.max(state.room.x, state.room.y) * 2, Math.max(state.room.x, state.room.y) * 2, 0x4b5563, 0x374151);
+        grid.position.set(state.room.x/2, 0, state.room.y/2);
+        environmentGroup.add(grid);
+
+        // Room Bounding Box (Wireframe)
+        const roomGeo = new THREE.BoxGeometry(state.room.x, state.room.z, state.room.y);
+        const roomEdges = new THREE.EdgesGeometry(roomGeo);
+        const roomMat = new THREE.LineBasicMaterial({ color: 0x4b5563 });
+        const roomMesh = new THREE.LineSegments(roomEdges, roomMat);
+        roomMesh.position.copy(toVec3(state.room.x/2, state.room.y/2, state.room.z/2));
+        environmentGroup.add(roomMesh);
+
+        // Crane Runways (Fixed Rails)
+        const railGeo = new THREE.BoxGeometry(0.2, 0.2, state.room.y);
+        const railMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af });
+        const rail1 = new THREE.Mesh(railGeo, railMat);
+        rail1.position.copy(toVec3(0, state.room.y/2, state.room.z));
+        const rail2 = new THREE.Mesh(railGeo, railMat);
+        rail2.position.copy(toVec3(state.room.x, state.room.y/2, state.room.z));
+        environmentGroup.add(rail1);
+        environmentGroup.add(rail2);
+
+        // Start Box (Green)
+        const objGeo = new THREE.BoxGeometry(state.obj.w, state.obj.h, state.obj.l);
+        const startMat = new THREE.MeshStandardMaterial({ color: 0x10b981, transparent: true, opacity: 0.6 });
+        const startMesh = new THREE.Mesh(objGeo, startMat);
+        startMesh.position.copy(toVec3(state.start.x, state.start.y, state.start.z));
+        environmentGroup.add(startMesh);
+
+        // End Box (Blue)
+        const endMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.4 });
+        const endMesh = new THREE.Mesh(objGeo, endMat);
+        endMesh.position.copy(toVec3(state.end.x, state.end.y, state.end.z));
+        environmentGroup.add(endMesh);
+
+        // No-Go Zones (Red)
+        state.noGos.forEach(ng => {
+            const ngGeo = new THREE.BoxGeometry(ng.w, ng.h, ng.l);
+            const ngMat = new THREE.MeshStandardMaterial({ color: 0xef4444, transparent: true, opacity: 0.3 });
+            const ngMesh = new THREE.Mesh(ngGeo, ngMat);
+            ngMesh.position.copy(toVec3(ng.x, ng.y, ng.z));
+            
+            const ngEdges = new THREE.EdgesGeometry(ngGeo);
+            const ngEdgeMat = new THREE.LineBasicMaterial({ color: 0xef4444 });
+            const ngEdgeMesh = new THREE.LineSegments(ngEdges, ngEdgeMat);
+            ngMesh.add(ngEdgeMesh);
+            environmentGroup.add(ngMesh);
+        });
+
+        // Preferred Zones (Yellow)
+        state.prefs.forEach(pr => {
+            const prGeo = new THREE.BoxGeometry(pr.w, pr.h, pr.l);
+            const prMat = new THREE.MeshStandardMaterial({ color: 0xeab308, transparent: true, opacity: 0.15 });
+            const prMesh = new THREE.Mesh(prGeo, prMat);
+            prMesh.position.copy(toVec3(pr.x, pr.y, pr.z));
+            
+            const prEdges = new THREE.EdgesGeometry(prGeo);
+            const prEdgeMat = new THREE.LineBasicMaterial({ color: 0xeab308, transparent: true, opacity: 0.5 });
+            const prEdgeMesh = new THREE.LineSegments(prEdges, prEdgeMat);
+            prMesh.add(prEdgeMesh);
+            environmentGroup.add(prMesh);
+        });
+
+        drawPath();
+        setupCraneRig();
+        resetCrane();
+    }
+
+    function setupCraneRig() {
+        while(craneGroup.children.length > 0) craneGroup.remove(craneGroup.children[0]);
+        
+        // Bridge (Spans X)
+        const bridgeGeo = new THREE.BoxGeometry(state.room.x, 0.4, 0.4);
+        const craneMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b });
+        bridgeMesh = new THREE.Mesh(bridgeGeo, craneMat);
+        
+        // Trolley (Moves on Bridge)
+        const trolleyGeo = new THREE.BoxGeometry(0.8, 0.6, 0.8);
+        trolleyMesh = new THREE.Mesh(trolleyGeo, new THREE.MeshStandardMaterial({color: 0x111827}));
+        
+        // Hoist Cable
+        const hoistGeo = new THREE.CylinderGeometry(0.05, 0.05, 1);
+        hoistGeo.translate(0, -0.5, 0); // Origin at top
+        hoistMesh = new THREE.Mesh(hoistGeo, new THREE.MeshStandardMaterial({color: 0x9ca3af}));
+        
+        // Payload (The Object)
+        const objGeo = new THREE.BoxGeometry(state.obj.w, state.obj.h, state.obj.l);
+        payloadMesh = new THREE.Mesh(objGeo, new THREE.MeshStandardMaterial({ color: 0x10b981 }));
+
+        craneGroup.add(bridgeMesh);
+        craneGroup.add(trolleyMesh);
+        craneGroup.add(hoistMesh);
+        craneGroup.add(payloadMesh);
+    }
+
+    function drawPath() {
+        if(state.path.length < 2) return;
+
+        // Create Path Line
+        const points = state.path.map(p => toVec3(p.x, p.y, p.z));
+        const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.1);
+        
+        // Tube geometry for thickness
+        const tubeGeo = new THREE.TubeGeometry(curve, points.length * 10, 0.1, 8, false);
+        const tubeMat = new THREE.MeshStandardMaterial({ color: 0xec4899, emissive: 0xec4899, emissiveIntensity: 0.5 });
+        const tubeMesh = new THREE.Mesh(tubeGeo, tubeMat);
+        environmentGroup.add(tubeMesh);
+        
+        // Waypoint markers
+        points.forEach((p, idx) => {
+            const sphereGeo = new THREE.SphereGeometry(0.2);
+            const sphereMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const sphere = new THREE.Mesh(sphereGeo, sphereMat);
+            sphere.position.copy(p);
+            environmentGroup.add(sphere);
+        });
+    }
+
+    function resetCrane() {
+        state.animating = false;
+        state.animTime = 0;
+        document.getElementById('btn-animate').innerHTML = `
+            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z"/></svg> Play Crane Animation
+        `;
+        document.getElementById('btn-animate').classList.remove('bg-red-600', 'hover:bg-red-500');
+        document.getElementById('btn-animate').classList.add('bg-green-600', 'hover:bg-green-500');
+        
+        const startPos = state.path.length > 0 ? state.path[0] : state.start;
+        updateCranePositions(startPos.x, startPos.y, startPos.z);
+    }
+
+    function updateCranePositions(x, y, z) {
+        // Bridge moves along Y, spans X
+        bridgeMesh.position.copy(toVec3(state.room.x/2, y, state.room.z));
+        
+        // Trolley moves along X on the bridge
+        trolleyMesh.position.copy(toVec3(x, y, state.room.z + 0.3));
+        
+        // Payload
+        payloadMesh.position.copy(toVec3(x, y, z));
+        
+        // Hoist connects Trolley to Payload
+        hoistMesh.position.copy(toVec3(x, y, state.room.z));
+        const dropLength = state.room.z - z;
+        hoistMesh.scale.set(1, dropLength, 1);
+    }
+
+    function toggleAnimation() {
+        if(state.path.length < 2) return;
+        state.animating = !state.animating;
+        
+        const btn = document.getElementById('btn-animate');
+        if(state.animating) {
+            btn.innerHTML = `<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clip-rule="evenodd"/></svg> Stop Animation`;
+            btn.classList.remove('bg-green-600', 'hover:bg-green-500');
+            btn.classList.add('bg-red-600', 'hover:bg-red-500');
+        } else {
+            resetCrane();
+        }
+    }
+
+    const clock = new THREE.Clock();
+    function animate3D() {
+        requestAnimationFrame(animate3D);
+        controls.update();
+        
+        if(state.animating && state.path.length > 1) {
+            const dt = clock.getDelta();
+            const speed = 3.0; // m/s
+            state.animTime += dt * speed;
+            
+            // Find current segment
+            let distanceCovered = 0;
+            let currentPoint = null;
+            
+            for(let i=0; i<state.path.length-1; i++) {
+                const p1 = state.path[i];
+                const p2 = state.path[i+1];
+                const segDist = Math.hypot(p2.x-p1.x, p2.y-p1.y, p2.z-p1.z);
+                
+                if(state.animTime <= distanceCovered + segDist) {
+                    const t = (state.animTime - distanceCovered) / segDist;
+                    currentPoint = {
+                        x: p1.x + (p2.x - p1.x) * t,
+                        y: p1.y + (p2.y - p1.y) * t,
+                        z: p1.z + (p2.z - p1.z) * t
+                    };
+                    break;
+                }
+                distanceCovered += segDist;
+            }
+            
+            if(currentPoint) {
+                updateCranePositions(currentPoint.x, currentPoint.y, currentPoint.z);
+            } else {
+                // End of path
+                state.animating = false;
+                const end = state.path[state.path.length-1];
+                updateCranePositions(end.x, end.y, end.z);
+                toggleAnimation(); // reset UI
+            }
+        } else {
+            clock.getDelta(); // clear delta
+        }
+
+        renderer.render(scene, camera);
+    }
+
+    // Handle Resize
+    window.addEventListener('resize', () => {
+        camera.aspect = container.clientWidth / container.clientHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    /** --- UI & DOM UPDATES --- **/
+    function generateUUID() { return Math.random().toString(36).substr(2, 9); }
+
+    function updateState() {
+        state.room.x = parseFloat(document.getElementById('room-x').value);
+        state.room.y = parseFloat(document.getElementById('room-y').value);
+        state.room.z = parseFloat(document.getElementById('room-z').value);
+        
+        state.obj.w = parseFloat(document.getElementById('obj-w').value);
+        state.obj.l = parseFloat(document.getElementById('obj-l').value);
+        state.obj.h = parseFloat(document.getElementById('obj-h').value);
+
+        state.start.x = parseFloat(document.getElementById('start-x').value);
+        state.start.y = parseFloat(document.getElementById('start-y').value);
+        state.start.z = parseFloat(document.getElementById('start-z').value);
+
+        state.end.x = parseFloat(document.getElementById('end-x').value);
+        state.end.y = parseFloat(document.getElementById('end-y').value);
+        state.end.z = parseFloat(document.getElementById('end-z').value);
+
+        // Clear path when config changes
+        state.path = [];
+        document.getElementById('btn-animate').classList.add('hidden');
+        document.getElementById('instructions-container').innerHTML = `<div class="text-gray-500 italic mt-2">Configurations changed. Click 'Generate Path' to update.</div>`;
+        document.getElementById('path-stats').innerText = '';
+
+        buildScene();
+    }
+
+    function addNoGo() {
+        state.noGos.push({ id: generateUUID(), x: state.room.x/2, y: state.room.y/2, z: state.room.z/2, w: 2, l: 2, h: 2 });
+        renderZones();
+        updateState();
+    }
+
+    function removeNoGo(id) {
+        state.noGos = state.noGos.filter(n => n.id !== id);
+        renderZones();
+        updateState();
+    }
+
+    function addPref() {
+        // Spawns higher up to avoid immediately clipping the default floor walls
+        state.prefs.push({ id: generateUUID(), x: state.room.x/2, y: state.room.y/2, z: state.room.z * 0.8, w: 6, l: 6, h: 4, weight: 0.1 });
+        renderZones();
+        updateState();
+    }
+
+    function removePref(id) {
+        state.prefs = state.prefs.filter(p => p.id !== id);
+        renderZones();
+        updateState();
+    }
+
+    function updateZoneProp(type, id, prop, val) {
+        const list = type === 'nogo' ? state.noGos : state.prefs;
+        const item = list.find(i => i.id === id);
+        if(item) { item[prop] = parseFloat(val); updateState(); }
+    }
+
+    function renderZones() {
+        const nogoContainer = document.getElementById('nogo-container');
+        nogoContainer.innerHTML = state.noGos.map(ng => `
+            <div class="bg-gray-800 p-2 border border-red-900 rounded relative group">
+                <button onclick="removeNoGo('${ng.id}')" class="absolute top-1 right-1 text-red-500 hover:text-red-400 font-bold hidden group-hover:block">×</button>
+                <div class="grid grid-cols-3 gap-1 mb-1">
+                    <div class="input-group"><label>Center X</label><input type="number" value="${ng.x}" onchange="updateZoneProp('nogo', '${ng.id}', 'x', this.value)"></div>
+                    <div class="input-group"><label>Center Y</label><input type="number" value="${ng.y}" onchange="updateZoneProp('nogo', '${ng.id}', 'y', this.value)"></div>
+                    <div class="input-group"><label>Center Z</label><input type="number" value="${ng.z}" onchange="updateZoneProp('nogo', '${ng.id}', 'z', this.value)"></div>
+                </div>
+                <div class="grid grid-cols-3 gap-1">
+                    <div class="input-group"><label>Width</label><input type="number" value="${ng.w}" onchange="updateZoneProp('nogo', '${ng.id}', 'w', this.value)"></div>
+                    <div class="input-group"><label>Length</label><input type="number" value="${ng.l}" onchange="updateZoneProp('nogo', '${ng.id}', 'l', this.value)"></div>
+                    <div class="input-group"><label>Height</label><input type="number" value="${ng.h}" onchange="updateZoneProp('nogo', '${ng.id}', 'h', this.value)"></div>
+                </div>
+            </div>
+        `).join('');
+
+        const prefContainer = document.getElementById('pref-container');
+        prefContainer.innerHTML = state.prefs.map(pr => `
+            <div class="bg-gray-800 p-2 border border-yellow-700 rounded relative group">
+                <button onclick="removePref('${pr.id}')" class="absolute top-1 right-1 text-red-500 hover:text-red-400 font-bold hidden group-hover:block">×</button>
+                <div class="grid grid-cols-4 gap-1 mb-1">
+                    <div class="input-group"><label>X</label><input type="number" value="${pr.x}" onchange="updateZoneProp('pref', '${pr.id}', 'x', this.value)"></div>
+                    <div class="input-group"><label>Y</label><input type="number" value="${pr.y}" onchange="updateZoneProp('pref', '${pr.id}', 'y', this.value)"></div>
+                    <div class="input-group"><label>Z</label><input type="number" value="${pr.z}" onchange="updateZoneProp('pref', '${pr.id}', 'z', this.value)"></div>
+                    <div class="input-group"><label title="Lower cost = higher priority (0.1 - 1.0)">Cost (0-1)</label><input type="number" step="0.1" max="1" min="0" value="${pr.weight}" onchange="updateZoneProp('pref', '${pr.id}', 'weight', this.value)"></div>
+                </div>
+                <div class="grid grid-cols-3 gap-1">
+                    <div class="input-group"><label>Width</label><input type="number" value="${pr.w}" onchange="updateZoneProp('pref', '${pr.id}', 'w', this.value)"></div>
+                    <div class="input-group"><label>Length</label><input type="number" value="${pr.l}" onchange="updateZoneProp('pref', '${pr.id}', 'l', this.value)"></div>
+                    <div class="input-group"><label>Height</label><input type="number" value="${pr.h}" onchange="updateZoneProp('pref', '${pr.id}', 'h', this.value)"></div>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    /** --- PATHFINDING (A* & smoothing) --- **/
+    
+    // Performance optimized priority queue using sorted insertion instead of standard sort
+    class PriorityQueue {
+        constructor() { this.elements = []; }
+        isEmpty() { return this.elements.length === 0; }
+        put(item, priority) {
+            const el = {item, priority};
+            let added = false;
+            for (let i = 0; i < this.elements.length; i++) {
+                if (this.elements[i].priority > priority) {
+                    this.elements.splice(i, 0, el);
+                    added = true;
+                    break;
+                }
+            }
+            if (!added) this.elements.push(el);
+        }
+        get() { return this.elements.shift().item; }
+    }
+
+    // AABB Intersection check considering Object dimensions
+    function isColliding(tx, ty, tz) {
+        // Bounds checking
+        if (tx - state.obj.w/2 < 0 || tx + state.obj.w/2 > state.room.x) return true;
+        if (ty - state.obj.l/2 < 0 || ty + state.obj.l/2 > state.room.y) return true;
+        if (tz - state.obj.h/2 < 0 || tz + state.obj.h/2 > state.room.z) return true;
+
+        // Bounding box of the payload at candidate position
+        const box = {
+            minX: tx - state.obj.w/2, maxX: tx + state.obj.w/2,
+            minY: ty - state.obj.l/2, maxY: ty + state.obj.l/2,
+            minZ: tz - state.obj.h/2, maxZ: tz + state.obj.h/2
+        };
+
+        // Check No-Go zones
+        for(let ng of state.noGos) {
+            const ngBox = {
+                minX: ng.x - ng.w/2, maxX: ng.x + ng.w/2,
+                minY: ng.y - ng.l/2, maxY: ng.y + ng.l/2,
+                minZ: ng.z - ng.h/2, maxZ: ng.z + ng.h/2
+            };
+            if (box.minX <= ngBox.maxX && box.maxX >= ngBox.minX &&
+                box.minY <= ngBox.maxY && box.maxY >= ngBox.minY &&
+                box.minZ <= ngBox.maxZ && box.maxZ >= ngBox.minZ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function getWeight(tx, ty, tz) {
+        let currentCost = 3.0; // Base space penalty to make preferred zones extremely magnetic
+        for(let pr of state.prefs) {
+            if(tx >= pr.x - pr.w/2 && tx <= pr.x + pr.w/2 &&
+               ty >= pr.y - pr.l/2 && ty <= pr.y + pr.l/2 &&
+               tz >= pr.z - pr.h/2 && tz <= pr.z + pr.h/2) {
+                currentCost = Math.min(currentCost, pr.weight);
+            }
+        }
+        return currentCost;
+    }
+
+    function getLineOfSightCost(p1, p2) {
+        const dist = Math.hypot(p2.x-p1.x, p2.y-p1.y, p2.z-p1.z);
+        if(dist === 0) return 0;
+        const steps = Math.ceil(dist / 0.25); // Check every 0.25m
+        let totalCost = 0;
+        for(let i=1; i<=steps; i++) {
+            const t = i/steps;
+            const tx = p1.x + (p2.x-p1.x)*t;
+            const ty = p1.y + (p2.y-p1.y)*t;
+            const tz = p1.z + (p2.z-p1.z)*t;
+            if(isColliding(tx, ty, tz)) return Infinity; // blocked by No-Go
+            totalCost += (dist/steps) * getWeight(tx, ty, tz);
+        }
+        return totalCost;
+    }
+
+    async function calculatePath() {
+        document.getElementById('loading').style.display = 'flex';
+        
+        // Use timeout to allow UI to render loading screen
+        setTimeout(() => {
+            try {
+                const result = runAStar();
+                if(result && result.length > 0) {
+                    state.path = smoothPath(result);
+                    
+                    // Calculate length
+                    state.pathLength = 0;
+                    for(let i=0; i<state.path.length-1; i++){
+                        state.pathLength += Math.hypot(
+                            state.path[i+1].x - state.path[i].x,
+                            state.path[i+1].y - state.path[i].y,
+                            state.path[i+1].z - state.path[i].z
+                        );
+                    }
+                    
+                    buildScene();
+                    renderInstructions();
+                    document.getElementById('btn-animate').classList.remove('hidden');
+                } else {
+                    showPathError("No valid path found! The destination or start point might be completely blocked by No-Go zones.");
+                }
+            } catch(e) {
+                showPathError(e.message);
+            }
+            document.getElementById('loading').style.display = 'none';
+        }, 50);
+    }
+
+    function showPathError(msg) {
+        state.path = [];
+        buildScene();
+        document.getElementById('btn-animate').classList.add('hidden');
+        document.getElementById('path-stats').innerText = 'ERROR';
+        document.getElementById('instructions-container').innerHTML = `
+            <div class="bg-red-900/40 border-l-4 border-red-500 p-3 mt-2 rounded-r">
+                <div class="text-red-400 font-bold mb-1">Path Generation Failed</div>
+                <div class="text-gray-300 text-sm">${msg}</div>
+            </div>
+        `;
+    }
+
+    function runAStar() {
+        const step = Math.max(0.5, Math.max(state.room.x, state.room.y, state.room.z) / 30); // Dynamic resolution
+        
+        let minGlobalWeight = 3.0; // Ensures admissible heuristic using worst case multiplier
+        for(let pr of state.prefs) {
+            if(pr.weight < minGlobalWeight) minGlobalWeight = pr.weight;
+        }
+
+        const startNode = { x: Math.round(state.start.x/step)*step, y: Math.round(state.start.y/step)*step, z: Math.round(state.start.z/step)*step };
+        const endNode = { x: Math.round(state.end.x/step)*step, y: Math.round(state.end.y/step)*step, z: Math.round(state.end.z/step)*step };
+        
+        if(isColliding(startNode.x, startNode.y, startNode.z)) throw new Error("Start position is inside an obstacle.");
+        if(isColliding(endNode.x, endNode.y, endNode.z)) throw new Error("End position is inside an obstacle.");
+
+        const key = n => `${n.x.toFixed(2)},${n.y.toFixed(2)},${n.z.toFixed(2)}`;
+        
+        const frontier = new PriorityQueue();
+        frontier.put(startNode, 0);
+        const cameFrom = new Map();
+        const costSoFar = new Map();
+        
+        cameFrom.set(key(startNode), null);
+        costSoFar.set(key(startNode), 0);
+
+        const dirs = [];
+        for(let dx=-1; dx<=1; dx++)
+            for(let dy=-1; dy<=1; dy++)
+                for(let dz=-1; dz<=1; dz++)
+                    if(dx!==0 || dy!==0 || dz!==0) dirs.push({dx, dy, dz});
+
+        let found = false;
+        let iters = 0;
+
+        // Inflated allowed iterations because huge cost differentials cause more grid exploration
+        while(!frontier.isEmpty() && iters < 50000) {
+            iters++;
+            const current = frontier.get();
+            
+            if (Math.abs(current.x - endNode.x) < step && Math.abs(current.y - endNode.y) < step && Math.abs(current.z - endNode.z) < step) {
+                endNode.x = current.x; endNode.y = current.y; endNode.z = current.z; // snap end
+                found = true;
+                break;
+            }
+
+            for(let dir of dirs) {
+                const next = { x: current.x + dir.dx*step, y: current.y + dir.dy*step, z: current.z + dir.dz*step };
+                
+                if (isColliding(next.x, next.y, next.z)) continue;
+
+                const dist = Math.sqrt(dir.dx*dir.dx + dir.dy*dir.dy + dir.dz*dir.dz) * step;
+                const weight = getWeight(next.x, next.y, next.z);
+                const newCost = costSoFar.get(key(current)) + (dist * weight);
+
+                if (!costSoFar.has(key(next)) || newCost < costSoFar.get(key(next))) {
+                    costSoFar.set(key(next), newCost);
+                    const heuristic = Math.hypot(endNode.x-next.x, endNode.y-next.y, endNode.z-next.z) * minGlobalWeight;
+                    frontier.put(next, newCost + heuristic);
+                    cameFrom.set(key(next), current);
+                }
+            }
+        }
+
+        if(!found) return null;
+
+        let curr = endNode;
+        const path = [];
+        while(curr != null) {
+            path.push(curr);
+            curr = cameFrom.get(key(curr));
+        }
+        path.reverse();
+        
+        // Exact start and end to prevent grid snapping offset at extremities
+        path[0] = state.start;
+        path[path.length-1] = state.end;
+        return path;
+    }
+
+    function smoothPath(path) {
+        if(path.length <= 2) return path;
+        let smoothed = [path[0]];
+        let currentIdx = 0;
+        
+        while(currentIdx < path.length - 1) {
+            let furthest = currentIdx + 1;
+            
+            // Pre-calculate the original A* path line-of-sight costs to ensure valid comparison
+            let originalPathCosts = [0];
+            for(let k = currentIdx + 1; k < path.length; k++) {
+                const cost = getLineOfSightCost(path[k-1], path[k]); 
+                originalPathCosts.push(originalPathCosts[originalPathCosts.length-1] + cost);
+            }
+
+            for(let i = path.length - 1; i > currentIdx + 1; i--) {
+                const directCost = getLineOfSightCost(path[currentIdx], path[i]);
+                const originalCost = originalPathCosts[i - currentIdx];
+                
+                // Smooth only if the straight line is valid AND doesn't cost more than following the original path
+                if(directCost !== Infinity && directCost <= originalCost * 1.05) {
+                    furthest = i;
+                    break;
+                }
+            }
+            smoothed.push(path[furthest]);
+            currentIdx = furthest;
+        }
+        return smoothed;
+    }
+
+    function renderInstructions() {
+        const container = document.getElementById('instructions-container');
+        document.getElementById('path-stats').innerText = `Total Est. Distance: ${state.pathLength.toFixed(1)}m | Waypoints: ${state.path.length}`;
+        
+        let html = '';
+        for(let i=0; i<state.path.length; i++) {
+            const p = state.path[i];
+            
+            if(i === 0) {
+                html += `<div class="bg-gray-800 p-2 rounded border border-gray-700"><span class="text-green-400 font-bold">1. START:</span> Engage payload at [ X: ${p.x.toFixed(2)}, Y: ${p.y.toFixed(2)}, Z: ${p.z.toFixed(2)} ]</div>`;
+            } else if (i === state.path.length - 1) {
+                html += `<div class="bg-gray-800 p-2 rounded border border-blue-900"><span class="text-blue-400 font-bold">${i+1}. FINISH:</span> Release payload at destination [ X: ${p.x.toFixed(2)}, Y: ${p.y.toFixed(2)}, Z: ${p.z.toFixed(2)} ]</div>`;
+            } else {
+                const prev = state.path[i-1];
+                let actions = [];
+                if(Math.abs(p.x - prev.x) > 0.1 || Math.abs(p.y - prev.y) > 0.1) actions.push('Traverse Bridge/Trolley');
+                if(p.z - prev.z > 0.1) actions.push('Hoist Up');
+                if(p.z - prev.z < -0.1) actions.push('Hoist Down');
+                
+                const actionStr = actions.join(' & ');
+                html += `<div class="bg-gray-800 p-2 rounded border-l-2 border-gray-500 pl-3">
+                            <span class="text-gray-400 font-bold">${i+1}. ${actionStr}:</span> 
+                            Move to [ X: ${p.x.toFixed(2)}, Y: ${p.y.toFixed(2)}, Z: ${p.z.toFixed(2)} ]
+                        </div>`;
+            }
+        }
+        container.innerHTML = html;
+    }
+
+    // Init
+    renderZones();
+    init3D();
+
+</script>
+</body>
+</html>
