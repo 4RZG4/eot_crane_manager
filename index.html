@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EOT Crane Simulator - Env Manager</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #111827; color: #f3f4f6; }
+        .custom-scroll::-webkit-scrollbar { width: 6px; }
+        .custom-scroll::-webkit-scrollbar-track { background: #1f2937; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 3px; }
+        .input-group label { display: block; font-size: 0.7rem; color: #9ca3af; margin-bottom: 0.2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .input-group input, .input-group select { width: 100%; background: #374151; border: 1px solid #4b5563; border-radius: 0.25rem; padding: 0.25rem 0.4rem; color: white; font-size: 0.8rem; }
+        .input-group input:focus, .input-group select:focus { outline: none; border-color: #3b82f6; }
+        .tab-active { border-bottom: 2px solid #3b82f6; color: #60a5fa; background: #1f2937; }
+        .tab-inactive { color: #9ca3af; background: #111827; }
+        
+        #loading { display: none; position: absolute; inset: 0; background: rgba(17, 24, 39, 0.8); z-index: 50; justify-content: center; align-items: center; flex-direction: column; }
+        .spinner { border: 4px solid rgba(255,255,255,0.1); border-left-color: #3b82f6; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="flex h-screen w-screen font-sans">
+
+    <!-- Configuration Sidebar -->
+    <div class="w-[400px] min-w-[350px] bg-gray-900 border-r border-gray-700 flex flex-col h-full z-10 shadow-xl">
+        <div class="flex border-b border-gray-700 font-bold text-sm">
+            <button id="tab-env" onclick="switchTab('env')" class="flex-1 py-3 tab-active transition">Environment Manager</button>
+            <button id="tab-ops" onclick="switchTab('ops')" class="flex-1 py-3 tab-inactive transition">Crane Operations</button>
+        </div>
+        
+        <div class="flex-grow overflow-y-auto custom-scroll p-4 space-y-6" id="ui-container">
+            <!-- UI populated by JS -->
+        </div>
+    </div>
+
+    <!-- Main View & Output -->
+    <div class="flex-grow flex flex-col relative bg-gray-800">
+        
+        <div id="loading" class="flex">
+            <div class="spinner mb-4"></div>
+            <div class="text-blue-400 font-semibold tracking-widest">CALCULATING ROUTE...</div>
+        </div>
+
+        <div id="canvas-container" class="flex-grow relative cursor-move"></div>
+        
+        <div class="absolute top-4 right-4 flex gap-2">
+            <button id="btn-animate" onclick="toggleAnimation()" class="hidden bg-green-600 hover:bg-green-500 text-white px-4 py-2 rounded shadow-lg text-sm font-bold flex items-center gap-2">
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z"/></svg>
+                Play Crane Animation
+            </button>
+        </div>
+
+        <div class="h-64 bg-gray-900 border-t border-gray-700 p-4 flex flex-col">
+            <h2 class="text-sm font-semibold text-gray-300 uppercase tracking-wider border-b border-gray-700 pb-2 mb-2 flex justify-between">
+                <span>Crane Operational Instructions</span>
+                <span id="path-stats" class="text-blue-400 text-xs font-normal"></span>
+            </h2>
+            <div id="instructions-container" class="flex-grow overflow-y-auto custom-scroll text-sm space-y-1 font-mono text-gray-300">
+                <div class="text-gray-500 italic mt-2">Waiting for task setup... Select objects and generate a path in the Operations tab.</div>
+            </div>
+        </div>
+    </div>
+
+<script>
+    /** --- STATE MANAGEMENT --- **/
+    function generateUUID() { return Math.random().toString(36).substr(2, 6); }
+
+    let state = {
+        activeTab: 'env',
+        room: { x: 20, y: 15, z: 10 },
+        hook: { w: 0.4, l: 0.4, h: 0.4 },
+        safetyDist: 0.2,
+        craneStart: { x: 10, y: 2, z: 8 },
+        
+        objectTypes: [
+            { id: 't1', name: 'Standard Crate', w: 2, l: 2, h: 2, allowsStackingOnTop: true }
+        ],
+        objects: [
+            { id: 'obj1', typeId: 't1', x: 2, y: 2, z: 1 },
+            { id: 'obj2', typeId: 't1', x: 2, y: 5, z: 1 }
+        ],
+        storageZones: [
+            { id: 'sz1', name: 'Crate Staging Area', x: 17, y: 12, z: 3, w: 4, l: 4, h: 6, fillOriginX: 'min', fillOriginY: 'min', fillOrder: 'yxz', spacing: 0.2 }
+        ],
+        noGos: [
+            { id: 'ng1', x: 10, y: 7.5, z: 2.5, w: 2, l: 15, h: 5 }
+        ],
+        prefs: [
+            { id: 'pr1', x: 10, y: 7.5, z: 7.5, w: 6, l: 15, h: 5, weight: 0.2 }
+        ],
+        
+        activeTask: { objId: '', szId: '' },
+        calculatedDest: null,
+        
+        pathA: [], pathB: [], pathLength: 0,
+        animating: false, animTime: 0
+    };
+
+    /** --- THREE.JS SETUP --- **/
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#1f2937');
+    
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(50, 100, 50);
+    scene.add(dirLight);
+
+    let environmentGroup = new THREE.Group();
+    scene.add(environmentGroup);
+    let craneGroup = new THREE.Group();
+    scene.add(craneGroup);
+
+    let bridgeMesh, trolleyMesh, hoistMesh, hookMesh, carriedPayloadMesh;
+    let objectMeshes = {};
+
+    function toVec3(x, y, z) { return new THREE.Vector3(x, z, y); }
+
+    function init3D() {
+        camera.position.set(state.room.x * 1.2, state.room.z * 1.5, state.room.y * 1.5);
+        controls.target = toVec3(state.room.x / 2, state.room.y / 2, state.room.z / 3);
+        controls.update();
+        buildScene();
+        animate3D();
+    }
+
+    function buildScene() {
+        while(environmentGroup.children.length > 0) environmentGroup.remove(environmentGroup.children[0]); 
+
+        const grid = new THREE.GridHelper(Math.max(state.room.x, state.room.y) * 2, Math.max(state.room.x, state.room.y) * 2, 0x4b5563, 0x374151);
+        grid.position.set(state.room.x/2, 0, state.room.y/2);
+        environmentGroup.add(grid);
+
+        const roomMesh = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(state.room.x, state.room.z, state.room.y)), new THREE.LineBasicMaterial({ color: 0x4b5563 }));
+        roomMesh.position.copy(toVec3(state.room.x/2, state.room.y/2, state.room.z/2));
+        environmentGroup.add(roomMesh);
+
+        // Crane Rails
+        const railMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af });
+        const rail1 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, state.room.y), railMat);
+        rail1.position.copy(toVec3(0, state.room.y/2, state.room.z));
+        const rail2 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, state.room.y), railMat);
+        rail2.position.copy(toVec3(state.room.x, state.room.y/2, state.room.z));
+        environmentGroup.add(rail1);
+        environmentGroup.add(rail2);
+
+        // Crane Start Marker
+        const craneStartMesh = new THREE.Mesh(new THREE.SphereGeometry(0.3), new THREE.MeshStandardMaterial({ color: 0xa855f7 }));
+        craneStartMesh.position.copy(toVec3(state.craneStart.x, state.craneStart.y, state.craneStart.z));
+        environmentGroup.add(craneStartMesh);
+
+        // Objects
+        objectMeshes = {};
+        state.objects.forEach(obj => {
+            const t = state.objectTypes.find(type => type.id === obj.typeId);
+            if(!t) return;
+            
+            const objGroup = new THREE.Group();
+            const objMesh = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.l), new THREE.MeshStandardMaterial({ color: 0x10b981 }));
+            const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(t.w, t.h, t.l)), new THREE.LineBasicMaterial({ color: 0x059669 }));
+            
+            objGroup.add(objMesh);
+            objGroup.add(edges);
+            objGroup.position.copy(toVec3(obj.x, obj.y, obj.z));
+            
+            environmentGroup.add(objGroup);
+            objectMeshes[obj.id] = objGroup; // Store reference to hide/show during transport
+        });
+
+        // Storage Zones
+        state.storageZones.forEach(sz => {
+            const szMesh = new THREE.Mesh(new THREE.BoxGeometry(sz.w, sz.h, sz.l), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.1 }));
+            szMesh.position.copy(toVec3(sz.x, sz.y, sz.z));
+            szMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(sz.w, sz.h, sz.l)), new THREE.LineBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.5 })));
+            environmentGroup.add(szMesh);
+        });
+
+        // No-Gos
+        state.noGos.forEach(ng => {
+            const ngMesh = new THREE.Mesh(new THREE.BoxGeometry(ng.w, ng.h, ng.l), new THREE.MeshStandardMaterial({ color: 0xef4444, transparent: true, opacity: 0.2 }));
+            ngMesh.position.copy(toVec3(ng.x, ng.y, ng.z));
+            ngMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(ng.w, ng.h, ng.l)), new THREE.LineBasicMaterial({ color: 0xef4444 })));
+            environmentGroup.add(ngMesh);
+        });
+
+        // Prefs
+        state.prefs.forEach(pr => {
+            const prMesh = new THREE.Mesh(new THREE.BoxGeometry(pr.w, pr.h, pr.l), new THREE.MeshStandardMaterial({ color: 0xeab308, transparent: true, opacity: 0.1 }));
+            prMesh.position.copy(toVec3(pr.x, pr.y, pr.z));
+            prMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(pr.w, pr.h, pr.l)), new THREE.LineBasicMaterial({ color: 0xeab308, transparent: true, opacity: 0.5 })));
+            environmentGroup.add(prMesh);
+        });
+
+        // Destination Ghost - Persistent overlay so it's always visible during animation
+        if(state.calculatedDest && state.activeTask.objId) {
+            const obj = state.objects.find(o => o.id === state.activeTask.objId);
+            const t = state.objectTypes.find(type => type.id === obj.typeId);
+            if(t) {
+                // Inflate slightly to prevent Z-fighting with existing objects/floor
+                const ghostGeo = new THREE.BoxGeometry(t.w + 0.05, t.h + 0.05, t.l + 0.05);
+                const ghost = new THREE.Mesh(ghostGeo, new THREE.MeshStandardMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.4, depthWrite: false }));
+                ghost.position.copy(toVec3(state.calculatedDest.x, state.calculatedDest.y, state.calculatedDest.z));
+                const ghostEdges = new THREE.LineSegments(new THREE.EdgesGeometry(ghostGeo), new THREE.LineBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.8 }));
+                ghost.add(ghostEdges);
+                environmentGroup.add(ghost);
+            }
+        }
+
+        drawPath();
+        setupCraneRig();
+        resetCrane();
+    }
+
+    function setupCraneRig() {
+        while(craneGroup.children.length > 0) craneGroup.remove(craneGroup.children[0]);
+        
+        bridgeMesh = new THREE.Mesh(new THREE.BoxGeometry(state.room.x, 0.4, 0.4), new THREE.MeshStandardMaterial({ color: 0xf59e0b }));
+        trolleyMesh = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.8), new THREE.MeshStandardMaterial({color: 0x111827}));
+        
+        const hoistGeo = new THREE.CylinderGeometry(0.05, 0.05, 1); hoistGeo.translate(0, -0.5, 0);
+        hoistMesh = new THREE.Mesh(hoistGeo, new THREE.MeshStandardMaterial({color: 0x9ca3af}));
+        
+        const hookGeo = new THREE.BoxGeometry(state.hook.w, state.hook.h, state.hook.l);
+        hookGeo.translate(0, state.hook.h / 2, 0); // Origin at the bottom connection point
+        hookMesh = new THREE.Mesh(hookGeo, new THREE.MeshStandardMaterial({ color: 0xa855f7 }));
+        
+        carriedPayloadMesh = new THREE.Mesh(new THREE.BoxGeometry(1,1,1), new THREE.MeshStandardMaterial({ color: 0x10b981 }));
+        carriedPayloadMesh.visible = false;
+
+        craneGroup.add(bridgeMesh);
+        craneGroup.add(trolleyMesh);
+        craneGroup.add(hoistMesh);
+        craneGroup.add(hookMesh);
+        craneGroup.add(carriedPayloadMesh);
+    }
+
+    function drawPath() {
+        if(state.pathA.length < 2 && state.pathB.length < 2) return;
+
+        if (state.pathA.length >= 2) {
+            const points = state.pathA.map(p => toVec3(p.x, p.y, p.z));
+            environmentGroup.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.1), points.length * 10, 0.05, 8, false), new THREE.MeshStandardMaterial({ color: 0xa855f7, emissive: 0xa855f7, emissiveIntensity: 0.3 })));
+            points.forEach(p => { const s = new THREE.Mesh(new THREE.SphereGeometry(0.15), new THREE.MeshBasicMaterial({ color: 0xd8b4fe })); s.position.copy(p); environmentGroup.add(s); });
+        }
+        if (state.pathB.length >= 2) {
+            const points = state.pathB.map(p => toVec3(p.x, p.y, p.z));
+            environmentGroup.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.1), points.length * 10, 0.1, 8, false), new THREE.MeshStandardMaterial({ color: 0xec4899, emissive: 0xec4899, emissiveIntensity: 0.5 })));
+            points.forEach(p => { const s = new THREE.Mesh(new THREE.SphereGeometry(0.2), new THREE.MeshBasicMaterial({ color: 0xffffff })); s.position.copy(p); environmentGroup.add(s); });
+        }
+    }
+
+    function resetCrane() {
+        state.animating = false;
+        state.animTime = 0;
+        document.getElementById('btn-animate').innerHTML = `<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z"/></svg> Play Crane Animation`;
+        document.getElementById('btn-animate').className = 'bg-green-600 hover:bg-green-500 text-white px-4 py-2 rounded shadow-lg text-sm font-bold flex items-center gap-2';
+        
+        const startPos = state.pathA.length > 0 ? state.pathA[0] : state.craneStart;
+        updateCranePositions(startPos.x, startPos.y, startPos.z, false);
+    }
+
+    function updateCranePositions(hx, hy, hz, hasPayload) {
+        bridgeMesh.position.copy(toVec3(state.room.x/2, hy, state.room.z));
+        trolleyMesh.position.copy(toVec3(hx, hy, state.room.z + 0.3));
+        hookMesh.position.copy(toVec3(hx, hy, hz));
+        hoistMesh.position.copy(toVec3(hx, hy, state.room.z));
+        hoistMesh.scale.set(1, Math.max(0, state.room.z - hz - state.hook.h), 1);
+
+        if (hasPayload && state.activeTask.objId) {
+            const obj = state.objects.find(o => o.id === state.activeTask.objId);
+            const t = state.objectTypes.find(type => type.id === obj.typeId);
+            if(t) {
+                carriedPayloadMesh.visible = true;
+                carriedPayloadMesh.geometry.dispose();
+                carriedPayloadMesh.geometry = new THREE.BoxGeometry(t.w, t.h, t.l);
+                carriedPayloadMesh.position.copy(toVec3(hx, hy, hz - t.h / 2));
+            }
+            if (objectMeshes[state.activeTask.objId]) objectMeshes[state.activeTask.objId].visible = false;
+        } else {
+            carriedPayloadMesh.visible = false;
+            if (state.activeTask.objId && objectMeshes[state.activeTask.objId]) objectMeshes[state.activeTask.objId].visible = true;
+        }
+    }
+
+    function toggleAnimation() {
+        if(state.pathB.length < 2) return;
+        state.animating = !state.animating;
+        
+        const btn = document.getElementById('btn-animate');
+        if(state.animating) {
+            state.animTime = 0; // Restart from beginning without clearing the scene
+            btn.innerHTML = `<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clip-rule="evenodd"/></svg> Stop Animation`;
+            btn.className = 'bg-red-600 hover:bg-red-500 text-white px-4 py-2 rounded shadow-lg text-sm font-bold flex items-center gap-2';
+        } else {
+            resetCrane();
+        }
+    }
+
+    const clock = new THREE.Clock();
+    function animate3D() {
+        requestAnimationFrame(animate3D);
+        controls.update();
+        
+        if(state.animating && state.pathB.length > 1) {
+            state.animTime += clock.getDelta() * 3.0; // speed
+            
+            let fullAnimPath = [];
+            if(state.pathA.length > 0) fullAnimPath = fullAnimPath.concat(state.pathA.map(p => ({...p, hasPayload: false})));
+            if(state.pathB.length > 0) fullAnimPath = fullAnimPath.concat(state.pathB.map(p => ({...p, hasPayload: true})));
+
+            let distanceCovered = 0, currentPoint = null, currentPayloadStatus = false;
+            
+            for(let i=0; i<fullAnimPath.length-1; i++) {
+                const p1 = fullAnimPath[i]; const p2 = fullAnimPath[i+1];
+                const segDist = Math.hypot(p2.x-p1.x, p2.y-p1.y, p2.z-p1.z);
+                if(state.animTime <= distanceCovered + segDist) {
+                    const t = segDist > 0 ? (state.animTime - distanceCovered) / segDist : 0;
+                    currentPoint = { x: p1.x + (p2.x - p1.x) * t, y: p1.y + (p2.y - p1.y) * t, z: p1.z + (p2.z - p1.z) * t };
+                    currentPayloadStatus = p1.hasPayload; break;
+                }
+                distanceCovered += segDist;
+            }
+            
+            if(currentPoint) {
+                updateCranePositions(currentPoint.x, currentPoint.y, currentPoint.z, currentPayloadStatus);
+            } else {
+                // End of animation
+                state.animating = false;
+                
+                // Update object to its final resting place
+                const obj = state.objects.find(o => o.id === state.activeTask.objId);
+                if(obj && state.calculatedDest) {
+                    obj.x = state.calculatedDest.x;
+                    obj.y = state.calculatedDest.y;
+                    obj.z = state.calculatedDest.z;
+                }
+                
+                // Update crane resting location to the exact drop-off coordinate
+                const endNode = state.pathB[state.pathB.length - 1];
+                if (endNode) {
+                    state.craneStart.x = parseFloat(endNode.x.toFixed(2));
+                    state.craneStart.y = parseFloat(endNode.y.toFixed(2));
+                    state.craneStart.z = parseFloat(endNode.z.toFixed(2));
+                }
+                
+                // Clear paths
+                state.pathA = []; state.pathB = []; state.calculatedDest = null;
+                document.getElementById('btn-animate').classList.add('hidden');
+                document.getElementById('instructions-container').innerHTML = `<div class="text-green-400 p-2 border border-green-700 bg-gray-800 rounded">Task Complete! Object moved to storage zone. Crane resting at new location.</div>`;
+                
+                buildScene();
+                renderUI();
+                resetCrane();
+            }
+        } else clock.getDelta();
+
+        renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+        camera.aspect = container.clientWidth / container.clientHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    /** --- UI RENDERING & LOGIC --- **/
+    function switchTab(tab) {
+        state.activeTab = tab;
+        document.getElementById('tab-env').className = `flex-1 py-3 transition ${tab === 'env' ? 'tab-active' : 'tab-inactive'}`;
+        document.getElementById('tab-ops').className = `flex-1 py-3 transition ${tab === 'ops' ? 'tab-active' : 'tab-inactive'}`;
+        renderUI();
+    }
+
+    function updateSZCorner(id, val) {
+        const [x, y] = val.split('-');
+        updateItem('storageZones', id, 'fillOriginX', x);
+        updateItem('storageZones', id, 'fillOriginY', y);
+    }
+
+    function renderUI() {
+        const container = document.getElementById('ui-container');
+        if (state.activeTab === 'env') {
+            container.innerHTML = `
+                <!-- Environment Settings -->
+                <div class="space-y-3">
+                    <h2 class="text-xs font-bold text-gray-500 uppercase tracking-widest border-b border-gray-700 pb-1">Room Size</h2>
+                    <div class="grid grid-cols-3 gap-2">
+                        <div class="input-group"><label>X (m)</label><input type="number" value="${state.room.x}" onchange="updateProp('room','x',this.value)"></div>
+                        <div class="input-group"><label>Y (m)</label><input type="number" value="${state.room.y}" onchange="updateProp('room','y',this.value)"></div>
+                        <div class="input-group"><label>Z (m)</label><input type="number" value="${state.room.z}" onchange="updateProp('room','z',this.value)"></div>
+                    </div>
+                </div>
+
+                <!-- Object Types -->
+                <div class="space-y-3">
+                    <div class="flex justify-between items-center border-b border-gray-700 pb-1">
+                        <h2 class="text-xs font-bold text-blue-400 uppercase tracking-widest">Object Types</h2>
+                        <button onclick="addType()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">+ Add Type</button>
+                    </div>
+                    ${state.objectTypes.map(t => `
+                        <div class="bg-gray-800 p-2 border border-blue-900 rounded relative group">
+                            <button onclick="removeType('${t.id}')" class="absolute top-1 right-1 text-red-500 hover:text-red-400 font-bold hidden group-hover:block text-xs">×</button>
+                            <div class="input-group mb-2"><label>Name</label><input type="text" value="${t.name}" onchange="updateItem('objectTypes', '${t.id}', 'name', this.value)"></div>
+                            <div class="grid grid-cols-3 gap-1 mb-2">
+                                <div class="input-group"><label>Width</label><input type="number" value="${t.w}" onchange="updateItem('objectTypes', '${t.id}', 'w', this.value)"></div>
+                                <div class="input-group"><label>Length</label><input type="number" value="${t.l}" onchange="updateItem('objectTypes', '${t.id}', 'l', this.value)"></div>
+                                <div class="input-group"><label>Height</label><input type="number" value="${t.h}" onchange="updateItem('objectTypes', '${t.id}', 'h', this.value)"></div>
+                            </div>
+                            <label class="flex items-center space-x-2 text-xs text-gray-300">
+                                <input type="checkbox" ${t.allowsStackingOnTop ? 'checked' : ''} onchange="updateItem('objectTypes', '${t.id}', 'allowsStackingOnTop', this.checked)">
+                                <span>Allows things to be stacked on it</span>
+                            </label>
+                        </div>
+                    `).join('')}
+                </div>
+
+                <!-- Placed Objects -->
+                <div class="space-y-3">
+                    <div class="flex justify-between items-center border-b border-gray-700 pb-1">
+                        <h2 class="text-xs font-bold text-green-400 uppercase tracking-widest">Objects in Room</h2>
+                        <button onclick="addObject()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">+ Add Obj</button>
+                    </div>
+                    ${state.objects.map(o => `
+                        <div class="bg-gray-800 p-2 border border-green-900 rounded relative group">
+                            <button onclick="removeObject('${o.id}')" class="absolute top-1 right-1 text-red-500 hover:text-red-400 font-bold hidden group-hover:block text-xs">×</button>
+                            <div class="input-group mb-1">
+                                <label>Object ID / Type</label>
+                                <select onchange="updateItem('objects', '${o.id}', 'typeId', this.value)">
+                                    ${state.objectTypes.map(t => `<option value="${t.id}" ${t.id === o.typeId ? 'selected':''}>${o.id} - ${t.name}</option>`).join('')}
+                                </select>
+                            </div>
+                            <div class="grid grid-cols-3 gap-1">
+                                <div class="input-group"><label>X</label><input type="number" value="${o.x}" onchange="updateItem('objects', '${o.id}', 'x', this.value)"></div>
+                                <div class="input-group"><label>Y</label><input type="number" value="${o.y}" onchange="updateItem('objects', '${o.id}', 'y', this.value)"></div>
+                                <div class="input-group"><label>Z</label><input type="number" value="${o.z}" onchange="updateItem('objects', '${o.id}', 'z', this.value)"></div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+
+                <!-- Storage Zones -->
+                <div class="space-y-3">
+                    <div class="flex justify-between items-center border-b border-gray-700 pb-1">
+                        <h2 class="text-xs font-bold text-sky-400 uppercase tracking-widest">Storage Zones</h2>
+                        <button onclick="addStorageZone()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">+ Add Zone</button>
+                    </div>
+                    ${state.storageZones.map(sz => `
+                        <div class="bg-gray-800 p-2 border border-sky-900 rounded relative group">
+                            <button onclick="removeStorageZone('${sz.id}')" class="absolute top-1 right-1 text-red-500 hover:text-red-400 font-bold hidden group-hover:block text-xs">×</button>
+                            <div class="input-group mb-1"><label>Zone Name</label><input type="text" value="${sz.name}" onchange="updateItem('storageZones', '${sz.id}', 'name', this.value)"></div>
+                            
+                            <div class="grid grid-cols-2 gap-2 mb-1">
+                                <div class="input-group">
+                                    <label>Start Corner</label>
+                                    <select onchange="updateSZCorner('${sz.id}', this.value)">
+                                        <option value="min-min" ${sz.fillOriginX==='min'&&sz.fillOriginY==='min'?'selected':''}>Min X, Min Y</option>
+                                        <option value="max-min" ${sz.fillOriginX==='max'&&sz.fillOriginY==='min'?'selected':''}>Max X, Min Y</option>
+                                        <option value="min-max" ${sz.fillOriginX==='min'&&sz.fillOriginY==='max'?'selected':''}>Min X, Max Y</option>
+                                        <option value="max-max" ${sz.fillOriginX==='max'&&sz.fillOriginY==='max'?'selected':''}>Max X, Max Y</option>
+                                    </select>
+                                </div>
+                                <div class="input-group">
+                                    <label>Fill Order</label>
+                                    <select onchange="updateItem('storageZones', '${sz.id}', 'fillOrder', this.value)">
+                                        <option value="yxz" ${sz.fillOrder==='yxz'?'selected':''}>Y then X then Stack</option>
+                                        <option value="xyz" ${sz.fillOrder==='xyz'?'selected':''}>X then Y then Stack</option>
+                                        <option value="zxy" ${sz.fillOrder==='zxy'?'selected':''}>Stack then X then Y</option>
+                                        <option value="zyx" ${sz.fillOrder==='zyx'?'selected':''}>Stack then Y then X</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="input-group mb-1">
+                                <label>Side-by-Side Spacing (m)</label>
+                                <input type="number" value="${sz.spacing || 0}" step="0.1" onchange="updateItem('storageZones', '${sz.id}', 'spacing', this.value)">
+                            </div>
+                            <div class="grid grid-cols-3 gap-1 mb-1">
+                                <div class="input-group"><label>Center X</label><input type="number" value="${sz.x}" onchange="updateItem('storageZones', '${sz.id}', 'x', this.value)"></div>
+                                <div class="input-group"><label>Center Y</label><input type="number" value="${sz.y}" onchange="updateItem('storageZones', '${sz.id}', 'y', this.value)"></div>
+                                <div class="input-group"><label>Center Z</label><input type="number" value="${sz.z}" onchange="updateItem('storageZones', '${sz.id}', 'z', this.value)"></div>
+                            </div>
+                            <div class="grid grid-cols-3 gap-1">
+                                <div class="input-group"><label>Width (X)</label><input type="number" value="${sz.w}" onchange="updateItem('storageZones', '${sz.id}', 'w', this.value)"></div>
+                                <div class="input-group"><label>Length (Y)</label><input type="number" value="${sz.l}" onchange="updateItem('storageZones', '${sz.id}', 'l', this.value)"></div>
+                                <div class="input-group"><label>Height (Z)</label><input type="number" value="${sz.h}" onchange="updateItem('storageZones', '${sz.id}', 'h', this.value)"></div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+
+                <!-- NoGos / Prefs (Simplified view) -->
+                <div class="space-y-3">
+                    <div class="flex justify-between items-center border-b border-gray-700 pb-1">
+                        <h2 class="text-xs font-bold text-red-400 uppercase tracking-widest">No-Go Zones</h2>
+                        <button onclick="addNoGo()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">+ Add</button>
+                    </div>
+                    ${state.noGos.map(ng => `
+                        <div class="bg-gray-800 p-2 border border-red-900 rounded relative group">
+                            <button onclick="updateStateList('noGos', '${ng.id}', null)" class="absolute top-1 right-1 text-red-500 hover:text-red-400 font-bold hidden group-hover:block text-xs">×</button>
+                            <div class="grid grid-cols-6 gap-1">
+                                <div class="input-group col-span-2"><label>X</label><input type="number" value="${ng.x}" onchange="updateItem('noGos', '${ng.id}', 'x', this.value)"></div>
+                                <div class="input-group col-span-2"><label>Y</label><input type="number" value="${ng.y}" onchange="updateItem('noGos', '${ng.id}', 'y', this.value)"></div>
+                                <div class="input-group col-span-2"><label>Z</label><input type="number" value="${ng.z}" onchange="updateItem('noGos', '${ng.id}', 'z', this.value)"></div>
+                                <div class="input-group col-span-2"><label>W</label><input type="number" value="${ng.w}" onchange="updateItem('noGos', '${ng.id}', 'w', this.value)"></div>
+                                <div class="input-group col-span-2"><label>L</label><input type="number" value="${ng.l}" onchange="updateItem('noGos', '${ng.id}', 'l', this.value)"></div>
+                                <div class="input-group col-span-2"><label>H</label><input type="number" value="${ng.h}" onchange="updateItem('noGos', '${ng.id}', 'h', this.value)"></div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        } else {
+            container.innerHTML = `
+                <div class="space-y-4">
+                    <h2 class="text-xs font-bold text-purple-400 uppercase tracking-widest border-b border-gray-700 pb-1">Crane Details</h2>
+                    <div class="grid grid-cols-2 gap-2 mb-2">
+                        <div class="input-group"><label>Safety Inflate (m)</label><input type="number" value="${state.safetyDist}" step="0.1" onchange="updateProp('safetyDist', null, this.value)"></div>
+                    </div>
+                    <div class="bg-gray-800 p-2 rounded border border-gray-700 space-y-2">
+                        <div class="text-xs font-semibold text-purple-400">Crane Hook Size</div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <div class="input-group"><label>W</label><input type="number" value="${state.hook.w}" step="0.1" onchange="updateProp('hook', 'w', this.value)"></div>
+                            <div class="input-group"><label>L</label><input type="number" value="${state.hook.l}" step="0.1" onchange="updateProp('hook', 'l', this.value)"></div>
+                            <div class="input-group"><label>H</label><input type="number" value="${state.hook.h}" step="0.1" onchange="updateProp('hook', 'h', this.value)"></div>
+                        </div>
+                    </div>
+                    <div class="bg-gray-800 p-2 rounded border border-gray-700 space-y-2">
+                        <div class="text-xs font-semibold text-purple-400">Resting Start Location</div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <div class="input-group"><label>X</label><input type="number" value="${state.craneStart.x}" onchange="updateProp('craneStart', 'x', this.value)"></div>
+                            <div class="input-group"><label>Y</label><input type="number" value="${state.craneStart.y}" onchange="updateProp('craneStart', 'y', this.value)"></div>
+                            <div class="input-group"><label>Z</label><input type="number" value="${state.craneStart.z}" onchange="updateProp('craneStart', 'z', this.value)"></div>
+                        </div>
+                    </div>
+
+                    <h2 class="text-xs font-bold text-green-400 uppercase tracking-widest border-b border-gray-700 pb-1 pt-4">Dispatch Task</h2>
+                    <div class="bg-gray-800 p-3 rounded border border-gray-700 space-y-3">
+                        <div class="input-group">
+                            <label>1. Select Object to Move</label>
+                            <select id="task-obj" onchange="state.activeTask.objId = this.value">
+                                <option value="">-- Choose Object --</option>
+                                ${state.objects.map(o => {
+                                    const t = state.objectTypes.find(type => type.id === o.typeId);
+                                    return `<option value="${o.id}" ${state.activeTask.objId===o.id?'selected':''}>${o.id} (${t?t.name:'?'}) at [${o.x}, ${o.y}]</option>`;
+                                }).join('')}
+                            </select>
+                        </div>
+                        <div class="input-group">
+                            <label>2. Select Destination Zone</label>
+                            <select id="task-sz" onchange="state.activeTask.szId = this.value">
+                                <option value="">-- Choose Storage Zone --</option>
+                                ${state.storageZones.map(sz => `<option value="${sz.id}" ${state.activeTask.szId===sz.id?'selected':''}>${sz.name}</option>`).join('')}
+                            </select>
+                        </div>
+                        <button onclick="calculatePath()" class="w-full bg-blue-600 hover:bg-blue-500 text-white py-2 rounded font-bold shadow transition mt-2">Generate Path & Calculate Slot</button>
+                    </div>
+                </div>
+            `;
+        }
+    }
+
+    function updateProp(objName, prop, val) {
+        if(prop) state[objName][prop] = parseFloat(val);
+        else state[objName] = parseFloat(val);
+        clearPaths(); buildScene();
+    }
+
+    function updateItem(listName, id, prop, val) {
+        const item = state[listName].find(i => i.id === id);
+        if(item) {
+            item[prop] = typeof item[prop] === 'boolean' ? val : (isNaN(val) || prop==='name' || prop==='typeId' || prop==='fillOrder' || prop==='fillOriginX' || prop==='fillOriginY') ? val : parseFloat(val);
+            clearPaths(); buildScene(); renderUI();
+        }
+    }
+
+    function updateStateList(listName, removeId, addItem) {
+        if (removeId) state[listName] = state[listName].filter(i => i.id !== removeId);
+        if (addItem) state[listName].push(addItem);
+        clearPaths(); buildScene(); renderUI();
+    }
+
+    function clearPaths() {
+        state.pathA = []; state.pathB = []; state.calculatedDest = null;
+        document.getElementById('btn-animate').classList.add('hidden');
+        document.getElementById('instructions-container').innerHTML = `<div class="text-gray-500 italic mt-2">Configurations changed. Generate a new path.</div>`;
+        document.getElementById('path-stats').innerText = '';
+    }
+
+    function addType() { updateStateList('objectTypes', null, { id: generateUUID(), name: 'New Type', w: 2, l: 2, h: 2, allowsStackingOnTop: true }); }
+    function removeType(id) { updateStateList('objectTypes', id, null); }
+    function addObject() { if(state.objectTypes.length>0) updateStateList('objects', null, { id: 'obj_'+generateUUID(), typeId: state.objectTypes[0].id, x: 2, y: 2, z: 1 }); }
+    function removeObject(id) { updateStateList('objects', id, null); }
+    function addStorageZone() { if(state.objectTypes.length>0) updateStateList('storageZones', null, { id: 'sz_'+generateUUID(), name: 'New Zone', x: 10, y: 10, z: 3, w: 4, l: 4, h: 6, fillOriginX: 'min', fillOriginY: 'min', fillOrder: 'yxz', spacing: 0.2 }); }
+    function removeStorageZone(id) { updateStateList('storageZones', id, null); }
+    function addNoGo() { updateStateList('noGos', null, { id: 'ng_'+generateUUID(), x: 5, y: 5, z: 2, w: 2, l: 2, h: 4 }); }
+
+    /** --- ALGORITHMS --- **/
+
+    function isOccupiedByOthers(cx, cy, cz, excludeObjId, payloadType, spacing) {
+        return state.objects.some(o => {
+            if(o.id === excludeObjId) return false;
+            const oType = state.objectTypes.find(t => t.id === o.typeId);
+            // Apply horizontal spacing only, direct stacking handles Z vertically
+            return (Math.abs(cx - o.x) < (payloadType.w + oType.w)/2 + spacing - 0.01 &&
+                    Math.abs(cy - o.y) < (payloadType.l + oType.l)/2 + spacing - 0.01 &&
+                    Math.abs(cz - o.z) < (payloadType.h + oType.h)/2 - 0.01);
+        });
+    }
+
+    function calculateStorageDestination(objId, szId) {
+        const obj = state.objects.find(o => o.id === objId);
+        const sz = state.storageZones.find(s => s.id === szId);
+        const objType = state.objectTypes.find(t => t.id === obj.typeId);
+
+        const szMinX = sz.x - sz.w/2; const szMaxX = sz.x + sz.w/2;
+        const szMinY = sz.y - sz.l/2; const szMaxY = sz.y + sz.l/2;
+        const szMinZ = sz.z - sz.h/2; const szMaxZ = sz.z + sz.h/2;
+        const sp = sz.spacing || 0;
+        const step = 0.2; // 20cm resolution mapping
+
+        // Generate dynamic X points from start corner
+        const xs = [];
+        if (sz.fillOriginX === 'min') {
+            for(let x = szMinX + objType.w/2; x <= szMaxX - objType.w/2 + 0.01; x += step) xs.push(x);
+        } else {
+            for(let x = szMaxX - objType.w/2; x >= szMinX + objType.w/2 - 0.01; x -= step) xs.push(x);
+        }
+
+        // Generate dynamic Y points from start corner
+        const ys = [];
+        if (sz.fillOriginY === 'min') {
+            for(let y = szMinY + objType.l/2; y <= szMaxY - objType.l/2 + 0.01; y += step) ys.push(y);
+        } else {
+            for(let y = szMaxY - objType.l/2; y >= szMinY + objType.l/2 - 0.01; y -= step) ys.push(y);
+        }
+
+        // Generate valid Z stacking planes
+        let validZs = [szMinZ + objType.h/2]; // Ground floor
+        state.objects.forEach(o => {
+            if (o.id === obj.id) return;
+            const oType = state.objectTypes.find(t => t.id === o.typeId);
+            if (oType.allowsStackingOnTop) {
+                // Determine if this object overlaps the Storage Zone area at all
+                if (o.x + oType.w/2 > szMinX && o.x - oType.w/2 < szMaxX &&
+                    o.y + oType.l/2 > szMinY && o.y - oType.l/2 < szMaxY) {
+                    validZs.push(o.z + oType.h/2 + objType.h/2); // No vertical gap
+                }
+            }
+        });
+        
+        validZs = [...new Set(validZs)].sort((a,b) => a-b);
+        validZs = validZs.filter(z => z + objType.h/2 <= szMaxZ + 0.01 && z + objType.h/2 <= state.room.z);
+
+        const order = sz.fillOrder || 'yxz';
+        const arrays = { x: xs, y: ys, z: validZs };
+
+        for (let a of arrays[order[2]]) {        // Outermost loop (e.g. z)
+            for (let b of arrays[order[1]]) {    // Middle loop (e.g. x)
+                for (let c of arrays[order[0]]) {// Innermost loop (e.g. y)
+                    const cx = order[0] === 'x' ? c : order[1] === 'x' ? b : a;
+                    const cy = order[0] === 'y' ? c : order[1] === 'y' ? b : a;
+                    const cz = order[0] === 'z' ? c : order[1] === 'z' ? b : a;
+
+                    // Collision check (absolute space check across all objects in room)
+                    if (!isOccupiedByOthers(cx, cy, cz, obj.id, objType, sp)) {
+                        
+                        let isSupported = false;
+                        let targetCX = cx;
+                        let targetCY = cy;
+
+                        if (cz <= szMinZ + objType.h/2 + 0.05) {
+                            isSupported = true; // Securely on the floor
+                        } else {
+                            const bottomZ = cz - objType.h/2;
+                            // Search for any stable supporting object immediately underneath
+                            for (let o of state.objects) {
+                                if (o.id === obj.id) continue;
+                                const oType = state.objectTypes.find(t => t.id === o.typeId);
+                                if (!oType.allowsStackingOnTop) continue;
+
+                                const oTopZ = o.z + oType.h/2;
+                                if (Math.abs(oTopZ - bottomZ) < 0.05) {
+                                    // Make sure center of mass is supported securely
+                                    if (Math.abs(cx - o.x) <= oType.w/2 && Math.abs(cy - o.y) <= oType.l/2) {
+                                        isSupported = true;
+                                        targetCX = o.x; // Perfect centering! Snap to support object
+                                        targetCY = o.y; // Perfect centering! Snap to support object
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isSupported) {
+                            // Validate this exact spot respects No-Go zones and safety distances from other crates
+                            // If it fails, the loop continues and naturally "puts it around" the obstacle
+                            if (!isColliding(targetCX, targetCY, cz + objType.h/2, true, obj)) {
+                                return { x: targetCX, y: targetCY, z: cz };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        throw new Error("Storage Zone is full or remaining spots are blocked by No-Go zones and safety bounds.");
+    }
+
+    class PriorityQueue {
+        constructor() { this.elements = []; }
+        isEmpty() { return this.elements.length === 0; }
+        put(item, priority) {
+            const el = {item, priority}; let added = false;
+            for (let i = 0; i < this.elements.length; i++) {
+                if (this.elements[i].priority > priority) { this.elements.splice(i, 0, el); added = true; break; }
+            }
+            if (!added) this.elements.push(el);
+        }
+        get() { return this.elements.shift().item; }
+    }
+
+    function isColliding(hx, hy, hz, isLoaded, payloadObj) {
+        let box; const sd = state.safetyDist; const EPS = 0.01;
+
+        if (isLoaded && payloadObj) {
+            const pType = state.objectTypes.find(t => t.id === payloadObj.typeId);
+            const cx = hx; const cy = hy; const cz = hz - pType.h / 2;
+            
+            // Walls check without safety distance so we can reach corners
+            if (cx - pType.w/2 < -EPS || cx + pType.w/2 > state.room.x + EPS) return true;
+            if (cy - pType.l/2 < -EPS || cy + pType.l/2 > state.room.y + EPS) return true;
+            if (cz - pType.h/2 < -EPS || cz + pType.h/2 > state.room.z + EPS) return true;
+
+            // Box includes SD on horizontal axes and +Z. Omitting SD on -Z allows safe landing
+            box = { 
+                minX: cx - pType.w/2 - sd, maxX: cx + pType.w/2 + sd, 
+                minY: cy - pType.l/2 - sd, maxY: cy + pType.l/2 + sd, 
+                minZ: cz - pType.h/2, 
+                maxZ: cz + pType.h/2 + sd 
+            };
+        } else {
+            const hw = state.hook.w, hl = state.hook.l, hh = state.hook.h;
+            if (hx - hw/2 < -EPS || hx + hw/2 > state.room.x + EPS) return true;
+            if (hy - hl/2 < -EPS || hy + hl/2 > state.room.y + EPS) return true;
+            if (hz < -EPS || hz + hh > state.room.z + EPS) return true; 
+
+            box = { 
+                minX: hx - hw/2 - sd, maxX: hx + hw/2 + sd, 
+                minY: hy - hl/2 - sd, maxY: hy + hl/2 + sd, 
+                minZ: hz, 
+                maxZ: hz + hh + sd 
+            };
+        }
+
+        // Using strictly < and > with EPS prevents perfectly touching faces (resting) from registering as collisions
+        for(let ng of state.noGos) {
+            if (box.minX < ng.x + ng.w/2 - EPS && box.maxX > ng.x - ng.w/2 + EPS && 
+                box.minY < ng.y + ng.l/2 - EPS && box.maxY > ng.y - ng.l/2 + EPS && 
+                box.minZ < ng.z + ng.h/2 - EPS && box.maxZ > ng.z - ng.h/2 + EPS) return true;
+        }
+
+        // Apply strict safe box (with SD bubble) against all other objects
+        for(let o of state.objects) {
+            if (payloadObj && o.id === payloadObj.id) continue;
+            const t = state.objectTypes.find(type => type.id === o.typeId);
+            if (box.minX < o.x + t.w/2 - EPS && box.maxX > o.x - t.w/2 + EPS && 
+                box.minY < o.y + t.l/2 - EPS && box.maxY > o.y - t.l/2 + EPS && 
+                box.minZ < o.z + t.h/2 - EPS && box.maxZ > o.z - t.h/2 + EPS) return true;
+        }
+
+        return false;
+    }
+
+    function getWeight(hx, hy, hz, isLoaded, payloadObj) {
+        let currentCost = 3.0; const EPS = 0.01;
+        let minX, maxX, minY, maxY, minZ, maxZ;
+        if (isLoaded && payloadObj) {
+            const t = state.objectTypes.find(type => type.id === payloadObj.typeId);
+            minX = hx - t.w/2; maxX = hx + t.w/2; minY = hy - t.l/2; maxY = hy + t.l/2; minZ = (hz - t.h/2) - t.h/2; maxZ = (hz - t.h/2) + t.h/2;
+        } else {
+            minX = hx - state.hook.w/2; maxX = hx + state.hook.w/2; minY = hy - state.hook.l/2; maxY = hy + state.hook.l/2; minZ = hz; maxZ = hz + state.hook.h;
+        }
+
+        for(let pr of state.prefs) {
+            if(minX >= (pr.x - pr.w/2) - EPS && maxX <= (pr.x + pr.w/2) + EPS && minY >= (pr.y - pr.l/2) - EPS && maxY <= (pr.y + pr.l/2) + EPS && minZ >= (pr.z - pr.h/2) - EPS && maxZ <= (pr.z + pr.h/2) + EPS) {
+                currentCost = Math.min(currentCost, pr.weight);
+            }
+        }
+        return currentCost;
+    }
+
+    function getLineOfSightCost(p1, p2, isLoaded, payloadObj) {
+        const dist = Math.hypot(p2.x-p1.x, p2.y-p1.y, p2.z-p1.z);
+        if(dist === 0) return 0;
+        const steps = Math.ceil(dist / 0.25); let totalCost = 0;
+        for(let i=1; i<=steps; i++) {
+            const t = i/steps; const tx = p1.x + (p2.x-p1.x)*t; const ty = p1.y + (p2.y-p1.y)*t; const tz = p1.z + (p2.z-p1.z)*t;
+            if(isColliding(tx, ty, tz, isLoaded, payloadObj)) return Infinity;
+            totalCost += (dist/steps) * getWeight(tx, ty, tz, isLoaded, payloadObj);
+        }
+        return totalCost;
+    }
+
+    async function calculatePath() {
+        document.getElementById('loading').style.display = 'flex';
+        
+        setTimeout(() => {
+            try {
+                if(!state.activeTask.objId || !state.activeTask.szId) throw new Error("Please select both an Object and a Storage Zone.");
+                
+                const obj = state.objects.find(o => o.id === state.activeTask.objId);
+                const objType = state.objectTypes.find(t => t.id === obj.typeId);
+                
+                const dest = calculateStorageDestination(state.activeTask.objId, state.activeTask.szId);
+                state.calculatedDest = dest;
+
+                const hookEngage = { x: obj.x, y: obj.y, z: obj.z + objType.h/2 };
+                const hookDrop = { x: dest.x, y: dest.y, z: dest.z + objType.h/2 };
+
+                const resultA = runAStar(state.craneStart, hookEngage, false, obj);
+                if (!resultA) throw new Error("Cannot reach object! Path blocked.");
+                
+                const resultB = runAStar(hookEngage, hookDrop, true, obj);
+                if (!resultB) throw new Error("Cannot reach storage slot! Loaded path blocked.");
+
+                state.pathA = smoothPath(resultA, false, obj);
+                state.pathB = smoothPath(resultB, true, obj);
+                
+                state.pathLength = 0;
+                let calcLen = (path) => { for(let i=0; i<path.length-1; i++) state.pathLength += Math.hypot(path[i+1].x-path[i].x, path[i+1].y-path[i].y, path[i+1].z-path[i].z); };
+                calcLen(state.pathA); calcLen(state.pathB);
+                
+                buildScene();
+                renderInstructions();
+                document.getElementById('btn-animate').classList.remove('hidden');
+            } catch(e) { showPathError(e.message); }
+            document.getElementById('loading').style.display = 'none';
+        }, 50);
+    }
+
+    function showPathError(msg) {
+        clearPaths();
+        document.getElementById('path-stats').innerText = 'ERROR';
+        document.getElementById('instructions-container').innerHTML = `<div class="bg-red-900/40 border-l-4 border-red-500 p-3 mt-2 rounded-r"><div class="text-red-400 font-bold mb-1">Calculation Failed</div><div class="text-gray-300 text-sm">${msg}</div></div>`;
+    }
+
+    function runAStar(startNodeRaw, endNodeRaw, isLoaded, payloadObj) {
+        const step = Math.max(0.5, Math.max(state.room.x, state.room.y, state.room.z) / 30);
+        let minGlobalWeight = 3.0; for(let pr of state.prefs) if(pr.weight < minGlobalWeight) minGlobalWeight = pr.weight;
+
+        if(isColliding(startNodeRaw.x, startNodeRaw.y, startNodeRaw.z, isLoaded, payloadObj)) throw new Error(`Start point is completely blocked.`);
+        if(isColliding(endNodeRaw.x, endNodeRaw.y, endNodeRaw.z, isLoaded, payloadObj)) throw new Error(`End point is completely blocked.`);
+
+        const key = n => `${n.x.toFixed(2)},${n.y.toFixed(2)},${n.z.toFixed(2)}`;
+        const frontier = new PriorityQueue(); frontier.put(startNodeRaw, 0);
+        const cameFrom = new Map(); const costSoFar = new Map();
+        cameFrom.set(key(startNodeRaw), null); costSoFar.set(key(startNodeRaw), 0);
+
+        const dirs = [];
+        for(let dx=-1; dx<=1; dx++) for(let dy=-1; dy<=1; dy++) for(let dz=-1; dz<=1; dz++) if(dx!==0 || dy!==0 || dz!==0) dirs.push({dx, dy, dz});
+
+        let found = false; let iters = 0; let finalNode = null;
+        while(!frontier.isEmpty() && iters < 50000) {
+            iters++; const current = frontier.get();
+            
+            if (Math.hypot(current.x - endNodeRaw.x, current.y - endNodeRaw.y, current.z - endNodeRaw.z) < step * 1.5) { 
+                if (getLineOfSightCost(current, endNodeRaw, isLoaded, payloadObj) !== Infinity) {
+                    finalNode = current; found = true; break; 
+                }
+            }
+
+            for(let dir of dirs) {
+                const next = { 
+                    x: Math.round((current.x + dir.dx*step)/step)*step, 
+                    y: Math.round((current.y + dir.dy*step)/step)*step, 
+                    z: Math.round((current.z + dir.dz*step)/step)*step 
+                };
+                const edgeCost = getLineOfSightCost(current, next, isLoaded, payloadObj);
+                if (edgeCost === Infinity) continue;
+                const newCost = costSoFar.get(key(current)) + edgeCost;
+                if (!costSoFar.has(key(next)) || newCost < costSoFar.get(key(next))) {
+                    costSoFar.set(key(next), newCost);
+                    frontier.put(next, newCost + Math.hypot(endNodeRaw.x-next.x, endNodeRaw.y-next.y, endNodeRaw.z-next.z) * minGlobalWeight);
+                    cameFrom.set(key(next), current);
+                }
+            }
+        }
+        if(!found) return null;
+
+        let curr = finalNode; const path = [];
+        while(curr != null) { path.push(curr); curr = cameFrom.get(key(curr)); }
+        path.reverse(); 
+        if (Math.hypot(path[path.length-1].x - endNodeRaw.x, path[path.length-1].y - endNodeRaw.y, path[path.length-1].z - endNodeRaw.z) > 0.01) {
+            path.push(endNodeRaw);
+        }
+        return path;
+    }
+
+    function smoothPath(path, isLoaded, payloadObj) {
+        if(path.length <= 2) return path;
+        let smoothed = [path[0]]; let currentIdx = 0;
+        while(currentIdx < path.length - 1) {
+            let furthest = currentIdx + 1;
+            let originalPathCosts = [0];
+            for(let k = currentIdx + 1; k < path.length; k++) originalPathCosts.push(originalPathCosts[originalPathCosts.length-1] + getLineOfSightCost(path[k-1], path[k], isLoaded, payloadObj));
+
+            for(let i = path.length - 1; i > currentIdx + 1; i--) {
+                const directCost = getLineOfSightCost(path[currentIdx], path[i], isLoaded, payloadObj);
+                if(directCost !== Infinity && directCost <= originalPathCosts[i - currentIdx] * 1.25) { furthest = i; break; }
+            }
+            smoothed.push(path[furthest]); currentIdx = furthest;
+        }
+        return smoothed;
+    }
+
+    function renderInstructions() {
+        const container = document.getElementById('instructions-container');
+        document.getElementById('path-stats').innerText = `Total Est. Distance: ${state.pathLength.toFixed(1)}m`;
+        let html = ''; let stepNum = 1;
+        if (state.pathA.length > 0) {
+            html += `<div class="bg-gray-800 p-2 rounded border border-purple-900"><span class="text-purple-400 font-bold">${stepNum++}. CRANE START:</span> Empty Hook starts at [ X: ${state.pathA[0].x.toFixed(2)}, Y: ${state.pathA[0].y.toFixed(2)}, Z: ${state.pathA[0].z.toFixed(2)} ]</div>`;
+            for(let i=1; i<state.pathA.length; i++) html += `<div class="bg-gray-800 p-2 rounded border-l-2 border-purple-500 pl-3 text-gray-400"><span class="font-bold">${stepNum++}. Move Hook Empty:</span> To [ X: ${state.pathA[i].x.toFixed(2)}, Y: ${state.pathA[i].y.toFixed(2)}, Z: ${state.pathA[i].z.toFixed(2)} ]</div>`;
+        }
+        if (state.pathB.length > 0) {
+            html += `<div class="bg-gray-800 p-2 rounded border border-green-900"><span class="text-green-400 font-bold">${stepNum++}. ENGAGE PAYLOAD:</span> Hook at [ X: ${state.pathB[0].x.toFixed(2)}, Y: ${state.pathB[0].y.toFixed(2)}, Z: ${state.pathB[0].z.toFixed(2)} ]</div>`;
+            for(let i=1; i<state.pathB.length - 1; i++) html += `<div class="bg-gray-800 p-2 rounded border-l-2 border-green-500 pl-3"><span class="text-gray-300 font-bold">${stepNum++}. Move Loaded:</span> To [ X: ${state.pathB[i].x.toFixed(2)}, Y: ${state.pathB[i].y.toFixed(2)}, Z: ${state.pathB[i].z.toFixed(2)} ]</div>`;
+            html += `<div class="bg-gray-800 p-2 rounded border border-blue-900"><span class="text-blue-400 font-bold">${stepNum++}. FINISH:</span> Release payload into Storage Zone at [ X: ${state.pathB[state.pathB.length - 1].x.toFixed(2)}, Y: ${state.pathB[state.pathB.length - 1].y.toFixed(2)}, Z: ${state.pathB[state.pathB.length - 1].z.toFixed(2)} ]</div>`;
+        }
+        container.innerHTML = html;
+    }
+
+    renderUI(); init3D();
+
+</script>
+</body>
+</html>
