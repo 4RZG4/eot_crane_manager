@@ -71,29 +71,30 @@
 
     let state = {
         activeTab: 'env',
-        room: { x: 20, y: 15, z: 10 },
+        room: { x: 15, y: 30, z: 10 },
         hook: { w: 0.4, l: 0.4, h: 0.4 },
         safetyDist: 0.2,
-        craneStart: { x: 10, y: 2, z: 8 },
+        floorClearance: 1.0, // Force crane to lift before moving horizontally
+        craneStart: { x: 7.5, y: 2, z: 8 },
         
         objectTypes: [
             { id: 't1', name: 'Standard Crate', w: 2, l: 2, h: 2, allowsStackingOnTop: true }
         ],
         objects: [
-            { id: 'obj1', typeId: 't1', x: 2, y: 2, z: 1 },
-            { id: 'obj2', typeId: 't1', x: 2, y: 5, z: 1 }
+            { id: 'obj1', typeId: 't1', x: 3, y: 3, z: 1 },
+            { id: 'obj2', typeId: 't1', x: 3, y: 7, z: 1 }
         ],
         storageZones: [
-            { id: 'sz1', name: 'Crate Staging Area', x: 17, y: 12, z: 3, w: 4, l: 4, h: 6, fillOriginX: 'min', fillOriginY: 'min', fillOrder: 'yxz', spacing: 0.2 }
+            { id: 'sz1', name: 'Crate Staging Area', x: 10, y: 25, z: 3, w: 4, l: 8, h: 6, fillOriginX: 'min', fillOriginY: 'min', fillOrder: 'yxz', spacing: 0.2 }
         ],
         noGos: [
-            { id: 'ng1', x: 10, y: 7.5, z: 2.5, w: 2, l: 15, h: 5 }
+            { id: 'ng1', x: 7.5, y: 15, z: 2.5, w: 10, l: 2, h: 5 }
         ],
         prefs: [
-            { id: 'pr1', x: 10, y: 7.5, z: 7.5, w: 6, l: 15, h: 5, weight: 0.2 }
+            { id: 'pr1', x: 7.5, y: 15, z: 8.5, w: 15, l: 30, h: 3, weight: 0.1 }
         ],
         
-        activeTask: { objId: '', szId: '' },
+        activeTask: { objId: '', destType: 'zone', szId: '', manualDest: { x: 10, y: 25, z: 1 } },
         calculatedDest: null,
         
         pathA: [], pathB: [], pathLength: 0,
@@ -131,7 +132,7 @@
     function toVec3(x, y, z) { return new THREE.Vector3(x, z, y); }
 
     function init3D() {
-        camera.position.set(state.room.x * 1.2, state.room.z * 1.5, state.room.y * 1.5);
+        camera.position.set(state.room.x * 1.5, state.room.z * 1.5, state.room.y * 1.2);
         controls.target = toVec3(state.room.x / 2, state.room.y / 2, state.room.z / 3);
         controls.update();
         buildScene();
@@ -399,9 +400,9 @@
                 <div class="space-y-3">
                     <h2 class="text-xs font-bold text-gray-500 uppercase tracking-widest border-b border-gray-700 pb-1">Room Size</h2>
                     <div class="grid grid-cols-3 gap-2">
-                        <div class="input-group"><label>X (m)</label><input type="number" value="${state.room.x}" onchange="updateProp('room','x',this.value)"></div>
-                        <div class="input-group"><label>Y (m)</label><input type="number" value="${state.room.y}" onchange="updateProp('room','y',this.value)"></div>
-                        <div class="input-group"><label>Z (m)</label><input type="number" value="${state.room.z}" onchange="updateProp('room','z',this.value)"></div>
+                        <div class="input-group"><label>Bridge (X, m)</label><input type="number" value="${state.room.x}" onchange="updateProp('room','x',this.value)"></div>
+                        <div class="input-group"><label>Long Travel (Y, m)</label><input type="number" value="${state.room.y}" onchange="updateProp('room','y',this.value)"></div>
+                        <div class="input-group"><label>Height (Z, m)</label><input type="number" value="${state.room.z}" onchange="updateProp('room','z',this.value)"></div>
                     </div>
                 </div>
 
@@ -528,7 +529,8 @@
                 <div class="space-y-4">
                     <h2 class="text-xs font-bold text-purple-400 uppercase tracking-widest border-b border-gray-700 pb-1">Crane Details</h2>
                     <div class="grid grid-cols-2 gap-2 mb-2">
-                        <div class="input-group"><label>Safety Inflate (m)</label><input type="number" value="${state.safetyDist}" step="0.1" onchange="updateProp('safetyDist', null, this.value)"></div>
+                        <div class="input-group"><label>Horizontal Safety (m)</label><input type="number" value="${state.safetyDist}" step="0.1" onchange="updateProp('safetyDist', null, this.value)"></div>
+                        <div class="input-group" title="Forces crane to lift loads above the floor before moving."><label>Floor/Lift Clearance (m)</label><input type="number" value="${state.floorClearance}" step="0.1" onchange="updateProp('floorClearance', null, this.value)"></div>
                     </div>
                     <div class="bg-gray-800 p-2 rounded border border-gray-700 space-y-2">
                         <div class="text-xs font-semibold text-purple-400">Crane Hook Size</div>
@@ -560,12 +562,31 @@
                             </select>
                         </div>
                         <div class="input-group">
-                            <label>2. Select Destination Zone</label>
+                            <label>2. Destination Type</label>
+                            <select onchange="state.activeTask.destType = this.value; renderUI();">
+                                <option value="zone" ${state.activeTask.destType !== 'manual' ? 'selected' : ''}>Storage Zone</option>
+                                <option value="manual" ${state.activeTask.destType === 'manual' ? 'selected' : ''}>Manual Coordinates</option>
+                            </select>
+                        </div>
+                        
+                        ${state.activeTask.destType === 'manual' ? `
+                        <div class="input-group">
+                            <label>3. Manual Destination (Center)</label>
+                            <div class="grid grid-cols-3 gap-2">
+                                <div class="flex flex-col"><span class="text-gray-500 text-[0.6rem] mb-1">X (m)</span><input type="number" value="${state.activeTask.manualDest.x}" step="0.5" onchange="state.activeTask.manualDest.x = parseFloat(this.value); clearPaths();"></div>
+                                <div class="flex flex-col"><span class="text-gray-500 text-[0.6rem] mb-1">Y (m)</span><input type="number" value="${state.activeTask.manualDest.y}" step="0.5" onchange="state.activeTask.manualDest.y = parseFloat(this.value); clearPaths();"></div>
+                                <div class="flex flex-col"><span class="text-gray-500 text-[0.6rem] mb-1">Z (m)</span><input type="number" value="${state.activeTask.manualDest.z}" step="0.5" onchange="state.activeTask.manualDest.z = parseFloat(this.value); clearPaths();"></div>
+                            </div>
+                        </div>
+                        ` : `
+                        <div class="input-group">
+                            <label>3. Select Destination Zone</label>
                             <select id="task-sz" onchange="state.activeTask.szId = this.value">
                                 <option value="">-- Choose Storage Zone --</option>
                                 ${state.storageZones.map(sz => `<option value="${sz.id}" ${state.activeTask.szId===sz.id?'selected':''}>${sz.name}</option>`).join('')}
                             </select>
                         </div>
+                        `}
                         <button onclick="calculatePath()" class="w-full bg-blue-600 hover:bg-blue-500 text-white py-2 rounded font-bold shadow transition mt-2">Generate Path & Calculate Slot</button>
                     </div>
                 </div>
@@ -604,7 +625,7 @@
     function removeType(id) { updateStateList('objectTypes', id, null); }
     function addObject() { if(state.objectTypes.length>0) updateStateList('objects', null, { id: 'obj_'+generateUUID(), typeId: state.objectTypes[0].id, x: 2, y: 2, z: 1 }); }
     function removeObject(id) { updateStateList('objects', id, null); }
-    function addStorageZone() { if(state.objectTypes.length>0) updateStateList('storageZones', null, { id: 'sz_'+generateUUID(), name: 'New Zone', x: 10, y: 10, z: 3, w: 4, l: 4, h: 6, fillOriginX: 'min', fillOriginY: 'min', fillOrder: 'yxz', spacing: 0.2 }); }
+    function addStorageZone() { if(state.objectTypes.length>0) updateStateList('storageZones', null, { id: 'sz_'+generateUUID(), name: 'New Zone', x: 7.5, y: 15, z: 3, w: 4, l: 4, h: 6, fillOriginX: 'min', fillOriginY: 'min', fillOrder: 'yxz', spacing: 0.2 }); }
     function removeStorageZone(id) { updateStateList('storageZones', id, null); }
     function addNoGo() { updateStateList('noGos', null, { id: 'ng_'+generateUUID(), x: 5, y: 5, z: 2, w: 2, l: 2, h: 4 }); }
 
@@ -706,9 +727,17 @@
                         }
 
                         if (isSupported) {
-                            // Validate this exact spot respects No-Go zones and safety distances from other crates
-                            // If it fails, the loop continues and naturally "puts it around" the obstacle
-                            if (!isColliding(targetCX, targetCY, cz + objType.h/2, true, obj)) {
+                            // Verify the object stays strictly inside the storage zone boundaries
+                            // (Important if it snapped to a supporting object near the edge or is wider than its support)
+                            if (targetCX - objType.w/2 < szMinX - 0.05 || targetCX + objType.w/2 > szMaxX + 0.05 ||
+                                targetCY - objType.l/2 < szMinY - 0.05 || targetCY + objType.l/2 > szMaxY + 0.05) {
+                                continue; // Skips this spot because it protrudes outside the zone
+                            }
+
+                            // Validate this exact spot respects No-Go zones and safety distances. 
+                            // Passing the target coords as start/end forces bypass of floor lift clearance check for the destination test.
+                            const targetCoord = { x: targetCX, y: targetCY };
+                            if (!isColliding(targetCX, targetCY, cz + objType.h/2, true, obj, targetCoord, targetCoord)) {
                                 return { x: targetCX, y: targetCY, z: cz };
                             }
                         }
@@ -716,7 +745,7 @@
                 }
             }
         }
-        throw new Error("Storage Zone is full or remaining spots are blocked by No-Go zones and safety bounds.");
+        throw new Error("No valid places left in Storage Zone. It may be full, obstructed by obstacles, or parts of the object would stick outside the zone boundaries.");
     }
 
     class PriorityQueue {
@@ -732,8 +761,20 @@
         get() { return this.elements.shift().item; }
     }
 
-    function isColliding(hx, hy, hz, isLoaded, payloadObj) {
+    function isColliding(hx, hy, hz, isLoaded, payloadObj, startPos, endPos) {
         let box; const sd = state.safetyDist; const EPS = 0.01;
+
+        // Determine if we are directly above the start or end position. 
+        // If we are, we do NOT apply floor/lift clearance, allowing the crane to pick up/drop down.
+        // A radius slightly larger than our A* step ensures smooth connectivity.
+        let isNearTarget = false;
+        const step = Math.max(0.5, Math.max(state.room.x, state.room.y, state.room.z) / 30);
+        const radius = step * 1.5; 
+        
+        if (startPos && Math.hypot(hx - startPos.x, hy - startPos.y) < radius) isNearTarget = true;
+        if (endPos && Math.hypot(hx - endPos.x, hy - endPos.y) < radius) isNearTarget = true;
+
+        let verticalSD = isNearTarget ? 0 : state.floorClearance;
 
         if (isLoaded && payloadObj) {
             const pType = state.objectTypes.find(t => t.id === payloadObj.typeId);
@@ -744,11 +785,12 @@
             if (cy - pType.l/2 < -EPS || cy + pType.l/2 > state.room.y + EPS) return true;
             if (cz - pType.h/2 < -EPS || cz + pType.h/2 > state.room.z + EPS) return true;
 
-            // Box includes SD on horizontal axes and +Z. Omitting SD on -Z allows safe landing
+            // Box includes horizontal SD. 
+            // verticalSD forces crane to hover `state.floorClearance` above obstacles and the floor.
             box = { 
                 minX: cx - pType.w/2 - sd, maxX: cx + pType.w/2 + sd, 
                 minY: cy - pType.l/2 - sd, maxY: cy + pType.l/2 + sd, 
-                minZ: cz - pType.h/2, 
+                minZ: cz - pType.h/2 - verticalSD, 
                 maxZ: cz + pType.h/2 + sd 
             };
         } else {
@@ -760,19 +802,20 @@
             box = { 
                 minX: hx - hw/2 - sd, maxX: hx + hw/2 + sd, 
                 minY: hy - hl/2 - sd, maxY: hy + hl/2 + sd, 
-                minZ: hz, 
+                minZ: hz - verticalSD, 
                 maxZ: hz + hh + sd 
             };
         }
 
-        // Using strictly < and > with EPS prevents perfectly touching faces (resting) from registering as collisions
+        // Floor collision check using our dynamic vertical bounds
+        if (box.minZ < -EPS) return true;
+
         for(let ng of state.noGos) {
             if (box.minX < ng.x + ng.w/2 - EPS && box.maxX > ng.x - ng.w/2 + EPS && 
                 box.minY < ng.y + ng.l/2 - EPS && box.maxY > ng.y - ng.l/2 + EPS && 
                 box.minZ < ng.z + ng.h/2 - EPS && box.maxZ > ng.z - ng.h/2 + EPS) return true;
         }
 
-        // Apply strict safe box (with SD bubble) against all other objects
         for(let o of state.objects) {
             if (payloadObj && o.id === payloadObj.id) continue;
             const t = state.objectTypes.find(type => type.id === o.typeId);
@@ -802,13 +845,13 @@
         return currentCost;
     }
 
-    function getLineOfSightCost(p1, p2, isLoaded, payloadObj) {
+    function getLineOfSightCost(p1, p2, isLoaded, payloadObj, startPos, endPos) {
         const dist = Math.hypot(p2.x-p1.x, p2.y-p1.y, p2.z-p1.z);
         if(dist === 0) return 0;
         const steps = Math.ceil(dist / 0.25); let totalCost = 0;
         for(let i=1; i<=steps; i++) {
             const t = i/steps; const tx = p1.x + (p2.x-p1.x)*t; const ty = p1.y + (p2.y-p1.y)*t; const tz = p1.z + (p2.z-p1.z)*t;
-            if(isColliding(tx, ty, tz, isLoaded, payloadObj)) return Infinity;
+            if(isColliding(tx, ty, tz, isLoaded, payloadObj, startPos, endPos)) return Infinity;
             totalCost += (dist/steps) * getWeight(tx, ty, tz, isLoaded, payloadObj);
         }
         return totalCost;
@@ -819,25 +862,35 @@
         
         setTimeout(() => {
             try {
-                if(!state.activeTask.objId || !state.activeTask.szId) throw new Error("Please select both an Object and a Storage Zone.");
+                if(!state.activeTask.objId) throw new Error("Please select an Object to move.");
                 
                 const obj = state.objects.find(o => o.id === state.activeTask.objId);
                 const objType = state.objectTypes.find(t => t.id === obj.typeId);
                 
-                const dest = calculateStorageDestination(state.activeTask.objId, state.activeTask.szId);
+                let dest;
+                if (state.activeTask.destType === 'manual') {
+                    dest = { x: state.activeTask.manualDest.x, y: state.activeTask.manualDest.y, z: state.activeTask.manualDest.z };
+                    if (dest.x < 0 || dest.x > state.room.x || dest.y < 0 || dest.y > state.room.y || dest.z < 0 || dest.z > state.room.z) {
+                        throw new Error("Manual destination is outside the room boundaries.");
+                    }
+                } else {
+                    if(!state.activeTask.szId) throw new Error("Please select a Storage Zone.");
+                    dest = calculateStorageDestination(state.activeTask.objId, state.activeTask.szId);
+                }
+
                 state.calculatedDest = dest;
 
                 const hookEngage = { x: obj.x, y: obj.y, z: obj.z + objType.h/2 };
                 const hookDrop = { x: dest.x, y: dest.y, z: dest.z + objType.h/2 };
 
                 const resultA = runAStar(state.craneStart, hookEngage, false, obj);
-                if (!resultA) throw new Error("Cannot reach object! Path blocked.");
+                if (!resultA) throw new Error("Cannot reach object! Empty hook path is blocked.");
                 
                 const resultB = runAStar(hookEngage, hookDrop, true, obj);
-                if (!resultB) throw new Error("Cannot reach storage slot! Loaded path blocked.");
+                if (!resultB) throw new Error("Cannot reach storage slot! Loaded hook path is blocked.");
 
-                state.pathA = smoothPath(resultA, false, obj);
-                state.pathB = smoothPath(resultB, true, obj);
+                state.pathA = smoothPath(resultA, false, obj, state.craneStart, hookEngage);
+                state.pathB = smoothPath(resultB, true, obj, hookEngage, hookDrop);
                 
                 state.pathLength = 0;
                 let calcLen = (path) => { for(let i=0; i<path.length-1; i++) state.pathLength += Math.hypot(path[i+1].x-path[i].x, path[i+1].y-path[i].y, path[i+1].z-path[i].z); };
@@ -861,8 +914,8 @@
         const step = Math.max(0.5, Math.max(state.room.x, state.room.y, state.room.z) / 30);
         let minGlobalWeight = 3.0; for(let pr of state.prefs) if(pr.weight < minGlobalWeight) minGlobalWeight = pr.weight;
 
-        if(isColliding(startNodeRaw.x, startNodeRaw.y, startNodeRaw.z, isLoaded, payloadObj)) throw new Error(`Start point is completely blocked.`);
-        if(isColliding(endNodeRaw.x, endNodeRaw.y, endNodeRaw.z, isLoaded, payloadObj)) throw new Error(`End point is completely blocked.`);
+        if(isColliding(startNodeRaw.x, startNodeRaw.y, startNodeRaw.z, isLoaded, payloadObj, startNodeRaw, endNodeRaw)) throw new Error(`Start point is completely blocked.`);
+        if(isColliding(endNodeRaw.x, endNodeRaw.y, endNodeRaw.z, isLoaded, payloadObj, startNodeRaw, endNodeRaw)) throw new Error(`End point is completely blocked.`);
 
         const key = n => `${n.x.toFixed(2)},${n.y.toFixed(2)},${n.z.toFixed(2)}`;
         const frontier = new PriorityQueue(); frontier.put(startNodeRaw, 0);
@@ -877,18 +930,19 @@
             iters++; const current = frontier.get();
             
             if (Math.hypot(current.x - endNodeRaw.x, current.y - endNodeRaw.y, current.z - endNodeRaw.z) < step * 1.5) { 
-                if (getLineOfSightCost(current, endNodeRaw, isLoaded, payloadObj) !== Infinity) {
+                if (getLineOfSightCost(current, endNodeRaw, isLoaded, payloadObj, startNodeRaw, endNodeRaw) !== Infinity) {
                     finalNode = current; found = true; break; 
                 }
             }
 
             for(let dir of dirs) {
+                // Keep exact axis coordinates if not moving in that direction to prevent snapping drift
                 const next = { 
-                    x: Math.round((current.x + dir.dx*step)/step)*step, 
-                    y: Math.round((current.y + dir.dy*step)/step)*step, 
-                    z: Math.round((current.z + dir.dz*step)/step)*step 
+                    x: dir.dx === 0 ? current.x : Math.round((current.x + dir.dx*step)/step)*step, 
+                    y: dir.dy === 0 ? current.y : Math.round((current.y + dir.dy*step)/step)*step, 
+                    z: dir.dz === 0 ? current.z : Math.round((current.z + dir.dz*step)/step)*step 
                 };
-                const edgeCost = getLineOfSightCost(current, next, isLoaded, payloadObj);
+                const edgeCost = getLineOfSightCost(current, next, isLoaded, payloadObj, startNodeRaw, endNodeRaw);
                 if (edgeCost === Infinity) continue;
                 const newCost = costSoFar.get(key(current)) + edgeCost;
                 if (!costSoFar.has(key(next)) || newCost < costSoFar.get(key(next))) {
@@ -909,16 +963,16 @@
         return path;
     }
 
-    function smoothPath(path, isLoaded, payloadObj) {
+    function smoothPath(path, isLoaded, payloadObj, startPos, endPos) {
         if(path.length <= 2) return path;
         let smoothed = [path[0]]; let currentIdx = 0;
         while(currentIdx < path.length - 1) {
             let furthest = currentIdx + 1;
             let originalPathCosts = [0];
-            for(let k = currentIdx + 1; k < path.length; k++) originalPathCosts.push(originalPathCosts[originalPathCosts.length-1] + getLineOfSightCost(path[k-1], path[k], isLoaded, payloadObj));
+            for(let k = currentIdx + 1; k < path.length; k++) originalPathCosts.push(originalPathCosts[originalPathCosts.length-1] + getLineOfSightCost(path[k-1], path[k], isLoaded, payloadObj, startPos, endPos));
 
             for(let i = path.length - 1; i > currentIdx + 1; i--) {
-                const directCost = getLineOfSightCost(path[currentIdx], path[i], isLoaded, payloadObj);
+                const directCost = getLineOfSightCost(path[currentIdx], path[i], isLoaded, payloadObj, startPos, endPos);
                 if(directCost !== Infinity && directCost <= originalPathCosts[i - currentIdx] * 1.25) { furthest = i; break; }
             }
             smoothed.push(path[furthest]); currentIdx = furthest;
