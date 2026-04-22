@@ -503,11 +503,11 @@
                     `).join('')}
                 </div>
 
-                <!-- NoGos / Prefs (Simplified view) -->
+                <!-- NoGos Zones -->
                 <div class="space-y-3">
                     <div class="flex justify-between items-center border-b border-gray-700 pb-1">
                         <h2 class="text-xs font-bold text-red-400 uppercase tracking-widest">No-Go Zones</h2>
-                        <button onclick="addNoGo()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">+ Add</button>
+                        <button onclick="addNoGo()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">+ Add No-Go</button>
                     </div>
                     ${state.noGos.map(ng => `
                         <div class="bg-gray-800 p-2 border border-red-900 rounded relative group">
@@ -519,6 +519,31 @@
                                 <div class="input-group col-span-2"><label>W</label><input type="number" value="${ng.w}" onchange="updateItem('noGos', '${ng.id}', 'w', this.value)"></div>
                                 <div class="input-group col-span-2"><label>L</label><input type="number" value="${ng.l}" onchange="updateItem('noGos', '${ng.id}', 'l', this.value)"></div>
                                 <div class="input-group col-span-2"><label>H</label><input type="number" value="${ng.h}" onchange="updateItem('noGos', '${ng.id}', 'h', this.value)"></div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+
+                <!-- Preferred Zones -->
+                <div class="space-y-3">
+                    <div class="flex justify-between items-center border-b border-gray-700 pb-1">
+                        <h2 class="text-xs font-bold text-yellow-400 uppercase tracking-widest">Preferred Zones</h2>
+                        <button onclick="addPref()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">+ Add Pref</button>
+                    </div>
+                    ${state.prefs.map(pr => `
+                        <div class="bg-gray-800 p-2 border border-yellow-900 rounded relative group">
+                            <button onclick="updateStateList('prefs', '${pr.id}', null)" class="absolute top-1 right-1 text-red-500 hover:text-red-400 font-bold hidden group-hover:block text-xs">×</button>
+                            <div class="grid grid-cols-6 gap-1 mb-1">
+                                <div class="input-group col-span-2"><label>X</label><input type="number" value="${pr.x}" onchange="updateItem('prefs', '${pr.id}', 'x', this.value)"></div>
+                                <div class="input-group col-span-2"><label>Y</label><input type="number" value="${pr.y}" onchange="updateItem('prefs', '${pr.id}', 'y', this.value)"></div>
+                                <div class="input-group col-span-2"><label>Z</label><input type="number" value="${pr.z}" onchange="updateItem('prefs', '${pr.id}', 'z', this.value)"></div>
+                                <div class="input-group col-span-2"><label>W</label><input type="number" value="${pr.w}" onchange="updateItem('prefs', '${pr.id}', 'w', this.value)"></div>
+                                <div class="input-group col-span-2"><label>L</label><input type="number" value="${pr.l}" onchange="updateItem('prefs', '${pr.id}', 'l', this.value)"></div>
+                                <div class="input-group col-span-2"><label>H</label><input type="number" value="${pr.h}" onchange="updateItem('prefs', '${pr.id}', 'h', this.value)"></div>
+                            </div>
+                            <div class="input-group">
+                                <label title="Lower number means the crane will strongly prefer moving through this space (Default space is cost 3.0)">Path Weight (< 3.0 = good)</label>
+                                <input type="number" step="0.1" value="${pr.weight}" onchange="updateItem('prefs', '${pr.id}', 'weight', this.value)">
                             </div>
                         </div>
                     `).join('')}
@@ -628,6 +653,7 @@
     function addStorageZone() { if(state.objectTypes.length>0) updateStateList('storageZones', null, { id: 'sz_'+generateUUID(), name: 'New Zone', x: 7.5, y: 15, z: 3, w: 4, l: 4, h: 6, fillOriginX: 'min', fillOriginY: 'min', fillOrder: 'yxz', spacing: 0.2 }); }
     function removeStorageZone(id) { updateStateList('storageZones', id, null); }
     function addNoGo() { updateStateList('noGos', null, { id: 'ng_'+generateUUID(), x: 5, y: 5, z: 2, w: 2, l: 2, h: 4 }); }
+    function addPref() { updateStateList('prefs', null, { id: 'pr_'+generateUUID(), x: 7.5, y: 15, z: 8.5, w: 15, l: 30, h: 3, weight: 0.1 }); }
 
     /** --- ALGORITHMS --- **/
 
